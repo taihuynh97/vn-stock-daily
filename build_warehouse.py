@@ -81,6 +81,24 @@ def _budget_deadline() -> float | None:
     return time.monotonic() + float(raw) * 60 if raw else None
 
 
+def _phase_deadline(deadline, phases_left: int) -> float | None:
+    """Hạn chót cho MỘT nguồn: chia đều thời gian còn lại tới `deadline` cho
+    `phases_left` nguồn chưa chạy (tính cả nguồn này). Gọi lúc nguồn bắt đầu,
+    nên nguồn trước xong sớm thì phần thừa tự chuyển cho nguồn sau.
+
+    Lý do (29/11/2026): khối hồ sơ DN của job tháng dùng chung một hạn chót.
+    01/11 company_info gặp timeout ăn ~3,8 giờ, officers chạy 0 mã;
+    raw_officer không được nạp từ 01/09 → quá freshness 70 ngày → job tuần
+    fail từ 14/11. Mã đã xoay vòng theo tuổi nạp, nên nguồn bị cắt giữa
+    chừng sẽ nạp tiếp phần thiếu ở tháng sau."""
+    if deadline is None:
+        return None
+    now = time.monotonic()
+    if now >= deadline:
+        return deadline
+    return now + (deadline - now) / phases_left
+
+
 def _over_budget(deadline) -> bool:
     return deadline is not None and time.monotonic() > deadline
 
@@ -483,7 +501,7 @@ def main():
         # chừng 01/09 + 01/10, mỗi lần lại bắt đầu từ chữ A — mã cuối bảng
         # chữ cái không bao giờ được làm mới. Xoay vòng như sự kiện DN.
         _log(f"Bắt đầu fetch company info ({len(symbols)} mã, cũ nhất trước)...")
-        br_info = ingest.SourceBreaker("company_info", deadline=deadline)
+        br_info = ingest.SourceBreaker("company_info", deadline=_phase_deadline(deadline, 3))
         info = ingest_market.fetch_company_info(
             _order_by_fetch_age(con, "company_info", symbols), source, breaker=br_info)
         warehouse.record_fetches(con, "company_info", br_info.fetched)
@@ -499,7 +517,7 @@ def main():
         _log(f"dim_symbols.exchange: cập nhật {n_exch} mã")
 
         _log(f"Bắt đầu fetch cơ cấu sở hữu ({len(symbols)} mã)...")
-        br_sh = ingest.SourceBreaker("shareholders", deadline=deadline)
+        br_sh = ingest.SourceBreaker("shareholders", deadline=_phase_deadline(deadline, 2))
         sh = ingest_market.fetch_shareholders(
             _order_by_fetch_age(con, "shareholders", symbols), source, run_date, breaker=br_sh)
         warehouse.record_fetches(con, "shareholders", br_sh.fetched)
@@ -509,7 +527,7 @@ def main():
                            notes=f"snapshot {run_date}; {br_sh.notes()}")
         _log(f"raw_shareholder: {n_sh} dòng (snapshot {run_date})")
 
-        br_of = ingest.SourceBreaker("officers", deadline=deadline)
+        br_of = ingest.SourceBreaker("officers", deadline=_phase_deadline(deadline, 1))
         of = ingest_market.fetch_officers(
             _order_by_fetch_age(con, "officers", symbols), source, run_date, breaker=br_of)
         warehouse.record_fetches(con, "officers", br_of.fetched)
