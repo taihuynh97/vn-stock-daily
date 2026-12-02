@@ -449,6 +449,55 @@ def init_warehouse(con):
     )
 
 
+# Mã vắng mặt khỏi danh sách và danh sách bất thường (02/12/2026).
+# 17/10/2026 15:24 UTC một lần gọi all_symbols() trả 1.724 mã (mọi lần khác
+# ~1.603–1.607): 133 mã lọt vào dim_symbols, 131 mã không bao giờ xuất hiện
+# lại (92 mã OTC, không có giá). Trước bản sửa không chỗ nào đặt is_active
+# FALSE, nên chúng "đang hoạt động" mãi → reconcile job tháng fail 01/11 và
+# 02/12 (raw_price_daily_symbols 1.586 < 95% × 1.738).
+STALE_SYMBOL_DAYS = 7          # vắng mặt quá chừng này ngày → is_active FALSE
+MAX_NEW_SYMBOL_RATIO = 0.05    # mã mới > 5% số mã đang hoạt động → nghi nguồn lỗi
+
+
+def _drop_suspicious_new_symbols(con, df):
+    """Bỏ các mã MỚI nếu số mã mới vượt MAX_NEW_SYMBOL_RATIO số mã đang hoạt
+    động — mỗi tuần chỉ vài mã lên sàn, 8% (vụ 17/10) là nguồn trả bậy. Mã đã
+    có vẫn giữ để cập nhật last_seen. Kho rỗng (lần nạp đầu) không chặn."""
+    active = con.execute("SELECT count(*) FROM dim_symbols WHERE is_active").fetchone()[0]
+    if not active:
+        return df
+    known = {r[0] for r in con.execute("SELECT symbol FROM dim_symbols").fetchall()}
+    is_new = ~df["symbol"].isin(known)
+    n_new = int(is_new.sum())
+    if n_new <= active * MAX_NEW_SYMBOL_RATIO:
+        return df
+    print(f"[universe] CẢNH BÁO: {n_new} mã mới so với {active} mã đang hoạt động "
+          f"(> {MAX_NEW_SYMBOL_RATIO:.0%}) — nghi nguồn trả bất thường, KHÔNG thêm "
+          f"mã mới lần này. Ví dụ: {', '.join(sorted(df.loc[is_new, 'symbol'])[:10])}",
+          flush=True)
+    return df[~is_new]
+
+
+def deactivate_stale_symbols(con, run_date, days: int = STALE_SYMBOL_DAYS) -> int:
+    """Đặt is_active FALSE cho mã vắng mặt khỏi danh sách quá `days` ngày.
+    Khoảng chờ để một lần nguồn trả thiếu không tắt nhầm mã thật; mã xuất
+    hiện lại được upsert_symbols bật lại. Lịch sử giá/BCTC giữ nguyên."""
+    n = con.execute(
+        f"""
+        SELECT count(*) FROM dim_symbols
+        WHERE is_active AND last_seen < DATE '{run_date}' - INTERVAL {int(days)} DAY
+        """
+    ).fetchone()[0]
+    if n:
+        con.execute(
+            f"""
+            UPDATE dim_symbols SET is_active = FALSE
+            WHERE is_active AND last_seen < DATE '{run_date}' - INTERVAL {int(days)} DAY
+            """
+        )
+    return n
+
+
 def upsert_symbols(con, df, run_date) -> int:
     """Cập nhật dim_symbols. Giữ nguyên first_seen, cập nhật last_seen.
 
@@ -463,6 +512,7 @@ def upsert_symbols(con, df, run_date) -> int:
     job monthly)."""
     if df is None or df.empty:
         return 0
+    df = _drop_suspicious_new_symbols(con, df)
     con.register("df_sym", df)
     con.execute(
         f"""

@@ -342,6 +342,16 @@ def main():
     warehouse.log_load(con, f"warehouse_{args.mode}", "dim_symbols", n_sym,
                        "ok" if n_sym else "empty")
     _log(f"dim_symbols: {n_sym} mã ({', '.join(cfg['exchanges'])})")
+    # Chỉ tắt mã khi lần này lấy được danh sách — nguồn lỗi trả rỗng thì
+    # last_seen của mọi mã đứng yên, không được coi là "vắng mặt".
+    if n_sym:
+        n_off = warehouse.deactivate_stale_symbols(con, run_date)
+        if n_off:
+            warehouse.log_load(con, f"warehouse_{args.mode}", "dim_symbols_deactivate", n_off,
+                               "ok", watermark=run_date,
+                               notes=f"vang mat > {warehouse.STALE_SYMBOL_DAYS} ngay")
+            _log(f"dim_symbols: tắt {n_off} mã vắng mặt quá "
+                 f"{warehouse.STALE_SYMBOL_DAYS} ngày")
 
     # 2) Giá EOD toàn thị trường (bulk) — mọi mode đều có
     symbols = warehouse.get_active_symbols(con)
