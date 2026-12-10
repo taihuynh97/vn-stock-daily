@@ -14,7 +14,8 @@ Ingestion ghi vào một warehouse trên MotherDuck, các consumer đọc từ �
 INGESTION (Python)                WAREHOUSE            CONSUMERS
 build_warehouse.py --mode         raw_* (immutable)    ├─ MCP server (hội thoại)
   daily   → giá EOD + chỉ số        ↓ dbt              ├─ alert_events.py (cảnh báo sự kiện DN, Telegram)
-  weekly  → tỷ số                 stg_* → int_*        └─ SQL ad-hoc
+  weekly  → tỷ số                 stg_* → int_*        ├─ dashboard/ (Streamlit, xem trên điện thoại)
+                                                       └─ SQL ad-hoc
   trickle → sự kiện DN + BCTC quý    ↓
             + hồ sơ mã mới
   monthly → hồ sơ DN + sở hữu
@@ -24,6 +25,7 @@ build_warehouse.py --mode         raw_* (immutable)    ├─ MCP server (hội 
 - `transforms/` — dbt project (staging → intermediate → marts)
 - `src/scoring.py` + `config/scoring_profiles.yml` — bộ chấm điểm, đổi "gu" đầu tư ở đây
 - `mcp_server/` — 13 tool read-only cho luồng hội thoại
+- `dashboard/` — dashboard Streamlit chuyển động thị trường (ngành → nhóm → mã), đọc `mart_market_movement`; deploy: `docs/dashboard-streamlit.md`
 
 ### Bật/tắt luồng hội thoại
 

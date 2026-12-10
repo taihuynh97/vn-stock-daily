@@ -132,3 +132,29 @@ models:
       - dbt_utils.unique_combination_of_columns:
           combination_of_columns: [snapshot_date, symbol]
 
+
+  - name: mart_market_movement
+    description: "1 dòng/mã có giá ở phiên mới nhất: lợi suất phiên/1 tuần/1 tháng/3 tháng (theo lịch, trên adj_close), ngành ICB c2/c4, vốn hoá, GTGD — nguồn của dashboard Streamlit."
+    columns:
+      - name: symbol
+        tests: [not_null, unique]
+      - name: industry_lv2
+        tests: [not_null]
+      - name: r_1q
+        tests:
+          # adj_close dương nên không thể mất quá 100%; âm hơn là lỗi công thức.
+          - dbt_utils.accepted_range:
+              min_value: -1
+              inclusive: false
+
+  - name: mart_index_movement
+    description: "1 dòng/chỉ số: lợi suất 4 khung theo lịch, cùng định nghĩa với mart_market_movement."
+    columns:
+      - name: index_code
+        tests: [not_null, unique]
+      - name: r_1d
+        tests:
+          # Chỉ số VN chưa từng biến động >10%/phiên; vượt là lỗi đơn vị/mốc.
+          - dbt_utils.accepted_range:
+              min_value: -0.1
+              max_value: 0.1

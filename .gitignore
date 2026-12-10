@@ -6,3 +6,6 @@ __pycache__/
 .DS_Store
 .superpowers/
 .claude/settings.local.json
+.venv
+.venv-*/
+.streamlit/secrets.toml
