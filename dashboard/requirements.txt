@@ -1,0 +1,8 @@
+# Phụ thuộc riêng của dashboard (Streamlit Community Cloud đọc file này vì nó
+# nằm cạnh entrypoint dashboard/app.py) — tách khỏi requirements.txt gốc của
+# pipeline (dbt, mcp...) để app cài nhanh và nhẹ.
+streamlit>=1.40,<2
+duckdb==1.5.3
+pandas>=2.0,<3
+numpy<2.3
+PyYAML>=6.0
