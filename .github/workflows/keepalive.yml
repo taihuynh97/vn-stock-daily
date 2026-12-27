@@ -25,7 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           for wf in warehouse.yml warehouse-trickle.yml warehouse-weekly.yml \
-                    warehouse-monthly.yml event-alerts.yml keepalive.yml; do
+                    warehouse-monthly.yml strategy-assets.yml event-alerts.yml keepalive.yml; do
             gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$wf/enable"
             echo "enabled $wf"
           done

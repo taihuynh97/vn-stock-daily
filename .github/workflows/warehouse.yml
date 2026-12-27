@@ -42,3 +42,9 @@ jobs:
           WAREHOUSE_DB: "md:vn_market"
           motherduck_token: ${{ secrets.MOTHERDUCK_TOKEN }}
         run: dbt build --profiles-dir . --no-partial-parse
+
+      - name: Chốt dữ liệu và hai phễu chiến lược sau dbt
+        env:
+          WAREHOUSE_DB: "md:vn_market"
+          motherduck_token: ${{ secrets.MOTHERDUCK_TOKEN }}
+        run: python -m src.strategy_data market
