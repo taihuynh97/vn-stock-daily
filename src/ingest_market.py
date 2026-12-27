@@ -11,7 +11,9 @@ in ra cột thật ở lần chạy đầu để dễ tinh chỉnh.
 import os
 import re
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as dtime, timedelta
+from zoneinfo import ZoneInfo
+
 import pandas as pd
 
 from .sources import vcb, vci, vci_company, vci_finance
@@ -20,6 +22,29 @@ from . import ingest, warehouse, dq  # tái dùng _throttle (chung ngân sách r
 _TICKER = re.compile(r"^[A-Z]{3}$")          # cổ phiếu VN: đúng 3 chữ cái
 _EXCH_NORM = {"HSX": "HOSE", "HOSE": "HOSE", "HNX": "HNX", "UPCOM": "UPCOM"}
 _printed_cols = False
+
+
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+
+
+def vn_now() -> datetime:
+    """Giờ VN hiện tại. Runner GitHub chạy giờ UTC — đừng dùng date.today() để
+    suy ra phiên giao dịch."""
+    return datetime.now(VN_TZ)
+
+
+# Khớp lệnh xong 14:45, thoả thuận tới 15:00; chừa 15 phút cho nguồn chốt số.
+SESSION_FINAL_TIME = dtime(15, 15)
+
+
+def latest_closed_session(now: datetime) -> date:
+    """Ngày T2–T6 gần nhất mà phiên đã chốt, theo giờ VN. Chưa tính ngày lễ."""
+    d = now.date()
+    if now.time() < SESSION_FINAL_TIME:
+        d -= timedelta(days=1)
+    while not is_trading_day(d):
+        d -= timedelta(days=1)
+    return d
 
 
 def is_trading_day(d: date) -> bool:

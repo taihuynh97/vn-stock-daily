@@ -192,7 +192,7 @@ Không có kết quả quá khứ giả lập: kho không lưu giá vàng hai ch
 
 | Workflow | Lịch (giờ VN) | Việc |
 |---|---|---|
-| `warehouse.yml` | 15:30 T2–T6 | giá EOD + chỉ số, dbt build, chốt hai phễu |
+| `warehouse.yml` | 15:30 và 20:30 T2–T6 | giá EOD + chỉ số + tỷ giá, tự lấp phiên lỡ trong 5 phiên gần nhất, dbt build; báo fail khi còn phiên thiếu giá; sau dbt chốt hai phễu |
 | `strategy-assets.yml` | 17:37 và 21:37 hằng ngày | Lần đầu thu dữ liệu, chốt đối chứng và chạy `trials`. Lần tối chốt dự phòng các đợt thử, không ghi lại ngày đã chốt. |
 | `warehouse-trickle.yml` | 06:07, 11:07, 19:07 | sự kiện DN, BCTC quý, hồ sơ mã mới (nạp rải) |
 | `warehouse-weekly.yml` | 15:30 T7 | tỷ số tài chính, dbt build |

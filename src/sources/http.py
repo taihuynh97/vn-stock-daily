@@ -66,7 +66,11 @@ def _request(method: str, url: str, *, headers: dict | None = None,
             last = f"HTTP {resp.status_code}"
             continue
         if resp.status_code != 200:
-            raise SourceError(f"{method} {url}: HTTP {resp.status_code}")
+            # Kèm nội dung: 16/12 và 21/12/2026 HTTP 400 cả thị trường mà log
+            # không cho biết nguồn từ chối vì sao. KHÔNG thử lại 4xx: cả hai
+            # lần, lỗi kéo dài suốt lượt chạy; lượt cron sau (máy khác) mới qua.
+            body = " ".join((resp.text or "").split())[:200]
+            raise SourceError(f"{method} {url}: HTTP {resp.status_code} ({body!r})")
         if binary:
             return resp.content
         try:

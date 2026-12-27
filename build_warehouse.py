@@ -17,7 +17,7 @@ import pandas as pd
 import yaml
 from dotenv import load_dotenv
 
-from src import ingest, ingest_market, warehouse
+from src import ingest, ingest_market, session_sync, warehouse
 
 load_dotenv()
 ROOT = Path(__file__).resolve().parent
@@ -362,46 +362,61 @@ def main():
         con.close()
         return
 
-    if not _want(only, "prices"):
-        pass
-    elif not ingest_market.is_trading_day(date.today()):
-        print(f"{run_date} không phải ngày giao dịch (T7/CN) — bỏ qua giá EOD.")
-        warehouse.log_load(con, f"warehouse_{args.mode}", "raw_price_daily", 0,
-                           "skipped", notes="non-trading day (weekend)")
-    else:
-        prices = ingest_market.fetch_eod_prices(symbols, source, cfg.get("price_board_batch", 50),
-                                                run_date=run_date)
-        board_date = prices.attrs.get("market_trading_date") if not prices.empty else None
-        if board_date is not None and board_date != run_date:
-            # Ngày lễ (T2–T6 nhưng sàn nghỉ): bảng giá vẫn mang phiên gần nhất.
-            # Ghi vào sẽ tạo "phiên ma" (31/08–02/09/2026) — bỏ qua.
-            print(f"{run_date}: bảng giá đang ở phiên {board_date} — ngày nghỉ, bỏ qua giá EOD.")
-            warehouse.log_load(con, f"warehouse_{args.mode}", "raw_price_daily", 0,
-                               "skipped", notes=f"holiday (board trading_date {board_date})")
-        else:
-            n_px = warehouse.upsert_prices(con, prices)
-            failed = prices.attrs.get("failed_symbols", [])
-            notes = None
-            if failed:
-                # Mã lỗi cả sau khi thử lại: ghi rõ để nạp bù (scripts/backfill_missing_days.py
-                # --missing-only), không được báo ok như 05/10/2026.
-                notes = (f"{len(failed)} ma loi nguon sau khi thu lai: "
-                         + " ".join(failed[:60]) + (" …" if len(failed) > 60 else ""))
-            status = "partial" if failed else ("ok" if n_px else "empty")
-            warehouse.log_load(con, f"warehouse_{args.mode}", "raw_price_daily", n_px,
-                               status, watermark=run_date, notes=notes)
-            _log(f"raw_price_daily: {n_px}/{len(symbols)} mã có giá cho {run_date}"
-                 + (f" — {len(failed)} mã lỗi nguồn, cần nạp bù" if failed else ""))
+    # Mọi thứ theo phiên bám vào phiên ĐÃ ĐÓNG gần nhất, không theo ngày chạy:
+    # cron GitHub trễ 10–26 giờ (12/2026) nên lượt chạy có thể rơi vào giữa
+    # phiên sau hoặc sang cuối tuần. Xem src/session_sync.py.
+    closed = ingest_market.latest_closed_session(ingest_market.vn_now())
+    closed_date = closed.isoformat()
+    problems = []            # có phần tử → job kết thúc bằng mã lỗi
 
-    # 2b) Chỉ số thị trường — mọi mode
-    if _want(only, "index") and ingest_market.is_trading_day(date.today()):
+    # 2a) Chỉ số thị trường — mọi mode. Đi trước giá vì VNINDEX là lịch phiên
+    # để biết phiên nào bị lỡ.
+    if _want(only, "index"):
         n_idx = 0
+        start = (closed - timedelta(days=14)).isoformat()
         for code in cfg.get("indices", []):
-            idx_df = ingest_market.fetch_index_history(code, run_date, run_date, source)
+            idx_df = ingest_market.fetch_index_history(code, start, closed_date, source)
+            if not idx_df.empty:      # bỏ nến đang chạy của phiên chưa đóng
+                idx_df = idx_df[idx_df["trade_date"] <= closed_date]
             n_idx += warehouse.upsert_index_prices(con, idx_df)
+        if not n_idx:
+            problems.append("không lấy được chỉ số nào — không xác minh được lịch phiên")
         warehouse.log_load(con, f"warehouse_{args.mode}", "raw_index_daily", n_idx,
-                           "ok" if n_idx else "empty", watermark=run_date)
+                           "ok" if n_idx else "empty", watermark=closed_date)
         _log(f"raw_index_daily: {n_idx} dòng")
+
+    # 2b) Giá: bảng giá (đủ khối ngoại, giá tham chiếu) nếu nó là của một phiên
+    # đã đóng; phiên còn thiếu thì lấp bằng lịch sử giá.
+    if _want(only, "prices"):
+        prices = ingest_market.fetch_eod_prices(
+            symbols, source, cfg.get("price_board_batch", 50),
+            run_date=ingest_market.vn_now().date().isoformat())
+        board_date = prices.attrs.get("market_trading_date") if not prices.empty else None
+        failed = prices.attrs.get("failed_symbols", [])
+        if session_sync.writable_board(prices, closed):
+            n_px = warehouse.upsert_prices(con, prices)
+            status, notes = "ok", f"board trading_date {board_date}"
+        else:
+            n_px = 0
+            status = "skipped" if board_date else "empty"
+            notes = f"bang gia {board_date} chua phai phien da dong ({closed_date})"
+        if failed:
+            # Mã lỗi cả sau khi thử lại: ghi rõ, không được báo ok như 05/10/2026.
+            status = "partial"
+            notes = (f"{len(failed)} ma loi nguon sau khi thu lai: "
+                     + " ".join(failed[:60]) + (" …" if len(failed) > 60 else ""))
+        warehouse.log_load(con, f"warehouse_{args.mode}", "raw_price_daily", n_px,
+                           status, watermark=board_date or closed_date, notes=notes)
+        _log(f"raw_price_daily: {n_px}/{len(symbols)} mã từ bảng giá — {status}; {notes}")
+
+        n_heal, broken = session_sync.heal_prices(con, closed)
+        if n_heal or broken:
+            warehouse.log_load(con, f"warehouse_{args.mode}", "raw_price_daily", n_heal,
+                               "partial" if broken else "ok", watermark=closed_date,
+                               notes="lap phien bang lich su gia"
+                                     + (f"; van thieu: {'; '.join(broken)}" if broken else ""))
+            _log(f"raw_price_daily: lấp {n_heal} dòng bằng lịch sử giá")
+        problems += [f"thiếu giá phiên {b}" for b in broken]
 
     # 2c) Tỷ giá VCB — mọi mode (D). 1 lần gọi API/ngày, rẻ. Bọc try/except:
     # đây là nguồn phụ, lỗi ở đây (vd VCB đổi tên cột) KHÔNG được phép chặn
@@ -410,8 +425,9 @@ def main():
     try:
         if not _want(only, "fx"):
             raise _Skip()
-        fx = ingest_market.fetch_exchange_rate(run_date)
-        n_fx = warehouse.upsert_exchange_rate(con, fx)
+        n_fx = warehouse.upsert_exchange_rate(con, ingest_market.fetch_exchange_rate(run_date))
+        for day in session_sync.missing_fx_days(con, closed):
+            n_fx += warehouse.upsert_exchange_rate(con, ingest_market.fetch_exchange_rate(day))
         warehouse.log_load(con, f"warehouse_{args.mode}", "raw_exchange_rate",
                            n_fx, "ok" if n_fx else "empty", watermark=run_date)
         _log(f"raw_exchange_rate: {n_fx} dòng cho {run_date}")
@@ -597,6 +613,10 @@ def main():
 
     con.close()
     _log(f"Xong warehouse job ({args.mode}).")
+    if problems:
+        # Mã thoát khác 0 để GitHub gửi mail; workflow vẫn chạy dbt
+        # (if: !cancelled()). 16/12 và 21/12/2026 nạp 0 dòng mà job vẫn xanh.
+        raise SystemExit("LỖI DỮ LIỆU: " + " | ".join(problems))
 
 
 if __name__ == "__main__":
