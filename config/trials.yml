@@ -1,0 +1,31 @@
+# Tham số thử, không phải khuyến nghị. Đổi luật phải tăng version.
+version: '2026-12-27.3'
+max_stocks: 10
+stock_pct: 10
+# Ngưỡng của dashboard/data.py (LIQUID_MIN_BN) tại ngày chốt luật.
+min_turnover_vnd: 1000000000
+min_sessions: 50
+min_breadth_count: 100
+min_coverage_pct: 90
+neutral_pct: 50
+bull_pct: 70
+bear_pct: 30
+gold_pct: 20
+# Đợt tuần theo ngày lịch; sổ liên tục không có ngày kết thúc.
+weekly_days: 14
+# Giới hạn thử nghiệm chốt TRƯỚC khi mở đợt, không phải khẩu vị của người dùng.
+max_drawdown_pct: 10
+max_cash_days: 7
+benchmarks:
+  gia_tri: E1VFVN30
+  tang_truong: E1VFVN30
+  co_dinh: giu_ty_trong_goc
+  thich_ung: co_dinh
+# Kiểm định theo tháng lịch từ ngày cấp vốn, không dịch mốc khi thiếu dữ liệu.
+evaluation:
+  train_months: 3
+  validation_months: 6
+  holdout_months: 3
+  min_regimes: 2
+  min_starts: 3
+  min_coverage_pct: 90
