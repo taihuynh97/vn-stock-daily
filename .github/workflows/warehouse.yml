@@ -4,7 +4,16 @@ on:
   schedule:
     # VN đóng cửa 15:00 ICT = 08:00 UTC. Thu giá EOD lúc 08:30 UTC, T2–T6.
     - cron: "30 8 * * 1-5"
+    # Lượt dự phòng 20:30 giờ VN, trên máy khác: 16/12 và 21/12/2026 nguồn trả
+    # HTTP 400 cho cả lượt chạy. Bảng giá giữ phiên vừa đóng tới sáng hôm sau
+    # nên lượt này vẫn lấy được khối ngoại (lịch sử giá thì không có).
+    - cron: "30 13 * * 1-5"
   workflow_dispatch: {}   # chạy tay từ tab Actions
+
+# Hai lượt trễ dồn vào nhau thì chờ, không ghi chồng.
+concurrency:
+  group: warehouse-daily
+  cancel-in-progress: false
 
 jobs:
   warehouse:
@@ -32,11 +41,15 @@ jobs:
           VNSTOCK_MIN_INTERVAL: "1.05"
         run: python build_warehouse.py
 
+      # Bước nạp thoát mã lỗi khi thiếu giá để GitHub gửi mail; dbt vẫn chạy
+      # trên phần đã nạp.
       - name: dbt deps
+        if: ${{ !cancelled() }}
         working-directory: transforms
         run: dbt deps --profiles-dir .
 
       - name: dbt build (toàn DAG — xem ghi chú về tag:daily trong plan)
+        if: ${{ !cancelled() }}
         working-directory: transforms
         env:
           WAREHOUSE_DB: "md:vn_market"

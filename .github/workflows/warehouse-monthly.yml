@@ -46,6 +46,7 @@ jobs:
         run: python build_warehouse.py --mode monthly --only prices,index,fx,news,company,statements_year
 
       - name: Đối chiếu chéo warehouse
+        if: ${{ !cancelled() }}
         env:
           WAREHOUSE_DB: "md:vn_market"
           motherduck_token: ${{ secrets.MOTHERDUCK_TOKEN }}
