@@ -1,4 +1,4 @@
-"""HTTP client dùng chung cho nguồn Vietcap.
+"""HTTP client dùng chung cho nguồn Vietcap và tài liệu công khai.
 
 Một `requests.Session` dùng lại (giữ kết nối). Thời gian chờ (10, 30) giây.
 Thử lại TỐI ĐA 2 lần (nghỉ 5s rồi 15s) chỉ khi lỗi kết nối/timeout/HTTP 429/
@@ -44,22 +44,21 @@ def session() -> requests.Session:
     return _session
 
 
-def _send(method: str, url: str, *, params: dict | None = None,
-          json: Any = None, headers: dict | None = None) -> requests.Response:
+def _send(method: str, url: str, *, headers: dict | None = None,
+          **kwargs) -> requests.Response:
     """Điểm I/O mạng DUY NHẤT — test vá hàm này. `headers` đè header của
     session cho riêng yêu cầu này; giá trị None = bỏ header đó."""
-    return session().request(method, url, params=params, json=json, headers=headers,
-                             timeout=TIMEOUT)
+    return session().request(method, url, headers=headers, timeout=TIMEOUT, **kwargs)
 
 
-def _request(method: str, url: str, *, params: dict | None = None, json: Any = None,
-             headers: dict | None = None) -> Any:
+def _request(method: str, url: str, *, headers: dict | None = None,
+             binary: bool = False, **kwargs) -> Any:
     last = None
     for attempt in range(len(RETRY_WAITS) + 1):
         if attempt:
             time.sleep(RETRY_WAITS[attempt - 1])
         try:
-            resp = _send(method, url, params=params, json=json, headers=headers)
+            resp = _send(method, url, headers=headers, **kwargs)
         except (requests.ConnectionError, requests.Timeout) as e:
             last = f"{type(e).__name__}: {e}"
             continue
@@ -68,11 +67,25 @@ def _request(method: str, url: str, *, params: dict | None = None, json: Any = N
             continue
         if resp.status_code != 200:
             raise SourceError(f"{method} {url}: HTTP {resp.status_code}")
+        if binary:
+            return resp.content
         try:
             return resp.json()
         except ValueError as e:
             raise SourceError(f"{method} {url}: phản hồi không phải JSON ({resp.text[:80]!r})") from e
     raise SourceError(f"{method} {url}: hết lượt thử lại ({last})")
+
+
+_PUBLIC_HEADERS = {"Referer": None, "Origin": None, "Content-Type": None, "Accept": "*/*"}
+
+
+def get_bytes(url: str, params: dict | None = None) -> bytes:
+    """HTML/XLSX từ nguồn ngoài Vietcap: không gửi Origin, Referer hay kiểu JSON."""
+    return _request("GET", url, params=params, headers=_PUBLIC_HEADERS, binary=True)
+
+
+def post_form_bytes(url: str, data: dict) -> bytes:
+    return _request("POST", url, data=data, headers=_PUBLIC_HEADERS, binary=True)
 
 
 def get_json(url: str, params: dict | None = None, headers: dict | None = None) -> Any:

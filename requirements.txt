@@ -1,4 +1,5 @@
 requests>=2.31
+beautifulsoup4>=4.12
 # <3: trước 11/2026 một phụ thuộc của vnstock giữ pandas ở 2.x (CI chạy 2.3.3).
 # Gỡ vnstock mà không ghim sẽ âm thầm nhảy lên pandas 3 (chuỗi thành
 # StringDtype, NaN đổi hành vi — tests/test_alert_events.py đỏ). Nâng pandas 3
