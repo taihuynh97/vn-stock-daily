@@ -79,6 +79,15 @@ def test_khong_thu_lai_khi_4xx(calls):
     assert calls["slept"] == []
 
 
+def test_loi_4xx_kem_noi_dung_phan_hoi(calls):
+    """16/12 và 21/12/2026: HTTP 400 toàn thị trường, log không có nội dung nên
+    không biết nguồn từ chối vì sao."""
+    calls["queue"] = [FakeResponse(400, "<html>\n  Request   blocked </html>" + "x" * 500)]
+    with pytest.raises(http.SourceError, match="HTTP 400.*Request blocked") as e:
+        http.get_json("https://trading.vietcap.com.vn/api/x")
+    assert len(str(e.value)) < 400
+
+
 def test_header_bat_buoc():
     h = http.session().headers
     assert h["Referer"] == "https://trading.vietcap.com.vn/"

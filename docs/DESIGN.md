@@ -138,11 +138,17 @@ raw_news               news_id, symbol, title, published_date, url, source, load
   qua `backfill.py` có `value = NULL`. Chỉ các dòng nạp qua `price_board`
   (job daily) mới có `value`. Đây là giới hạn của API nguồn, không phải lỗi —
   không cố tính xấp xỉ giá trị này.
-- **Lịch giao dịch**: `ingest_market.is_trading_day()` hiện chỉ kiểm tra
-  Thứ 2–6, **chưa loại trừ ngày lễ VN**. `build_warehouse.py` bỏ qua việc nạp
-  giá EOD vào Thứ 7/CN. Một lần chạy thủ công vào Chủ Nhật 2026-06-07 (trước khi
-  có guard này) đã tạo ra 1.573 dòng `trade_date=2026-06-07` với dữ liệu không
-  nhất quán (close không khớp OHLV) — đã xoá qua `scripts/fix_phantom_sunday.py`.
+- **Lịch giao dịch**: job bám vào *phiên đã đóng gần nhất* theo giờ VN
+  (`ingest_market.latest_closed_session()`), không theo ngày chạy — cron GitHub
+  từng trễ 10–26 giờ (12/2026) làm giá giữa phiên bị ghi thành giá đóng cửa.
+  Bảng giá chỉ được ghi khi ngày giao dịch của nó ≤ phiên đã đóng; ngày lễ
+  không sinh phiên ma vì `trade_date` lấy từ chính bảng giá. Lịch phiên thật =
+  các ngày có VNINDEX. `src/session_sync.py` lấp phiên thiếu trong 5 phiên gần
+  nhất bằng lịch sử giá, và job thoát mã lỗi nếu vẫn còn phiên thiếu >15% mã
+  thanh khoản.
+- **Giới hạn của phiên được lấp**: không có khối ngoại, giá tham chiếu, `value`;
+  và giá lịch sử của nguồn đã điều chỉnh, nên nếu mã có GDKHQ ngay sau phiên
+  được lấp thì `int_price_adjustment` không phát hiện được sự kiện đó.
 
 ### 5.2 CONTROL layer (metadata — quản trị pipeline)
 
