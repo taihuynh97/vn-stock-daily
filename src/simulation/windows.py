@@ -43,7 +43,8 @@ def _snapshots(con, run_id, started, end, books):
                          AND (NOT json_exists(inputs,'$.metrics.trade_date')
                               OR (inputs->>'$.metrics.trade_date')=day::VARCHAR)
                          AND (NOT json_exists(inputs,'$.metrics.first_seen_at')
-                              OR try_cast(inputs->>'$.metrics.first_seen_at' AS TIMESTAMPTZ)<=observed_at)
+                              OR try_cast(inputs->>'$.metrics.first_seen_at' AS TIMESTAMPTZ)<=coalesce(
+                                  try_cast(inputs->>'known_at' AS TIMESTAMPTZ), observed_at))
                         THEN inputs->>'regime' END AS regime
             FROM sim_trial_days WHERE run_id=? AND day BETWEEN ? AND ?
         ), points AS (

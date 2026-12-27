@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 from . import evaluation, trials
 from .. import warehouse
 from .engine import liquidate, run
-from .model import VN
+from .model import VN, closing_day, stamp
 
 
 def report(con, run_id):
@@ -80,6 +80,8 @@ def main():
     parser.add_argument('--run-id')
     parser.add_argument('--target', help='Sổ riêng để tất toán thử')
     parser.add_argument('--notify', action='store_true', help='Gửi thông báo Telegram sau khi chốt trials')
+    parser.add_argument('--fallback', action='store_true',
+                        help='Lượt theo lịch, có thể chạy trước job giá: không báo thiếu nguồn')
     args = parser.parse_args()
     if args.notify and args.action != 'trials':
         parser.error('Chỉ lệnh trials hỗ trợ --notify')
@@ -104,7 +106,7 @@ def main():
                     trials.describe(con, name)
             if args.notify:
                 from .alerts import publish
-                print(f'Telegram: đã gửi {publish(con, now, issues)} tin.')
+                print(f'Telegram: đã gửi {publish(con, stamp(now, closing_day(now)), [] if args.fallback else issues)} tin.')
             return
         if args.action == 'run':
             count = run(con, args.run_id, datetime.now(VN))

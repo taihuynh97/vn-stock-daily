@@ -15,7 +15,7 @@ def advance(ctx: Context, lot: Lot) -> Mark:
         FROM raw_gold_quotes
         WHERE product=? AND region=? AND quoted_at<=? AND first_seen_at<=?
         ORDER BY quoted_at DESC, first_seen_at DESC LIMIT 1
-    ''', [product, rules['region'], ctx.now, ctx.now]).fetchone()
+    ''', [product, rules['region'], ctx.now, ctx.known]).fetchone()
     if not quote:
         return Mark(None, None, None, 'Chưa có báo giá vàng')
     quoted, bid, ask, seen = quote

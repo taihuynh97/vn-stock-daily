@@ -12,7 +12,7 @@ thuế tính riêng mỗi lô, không bù giữa các lô cùng mã. OHLCV cuố
 chỉ làm bằng chứng khớp, không dùng để ra quyết định. Không có sổ lệnh:
 coi mở cửa ở biên bất lợi là khóa, dù sau đó giá rời biên.
 """
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from math import isfinite
 
@@ -41,10 +41,10 @@ def _quote(ctx, lot, placed):
             SELECT exchange, open, high, low, close, volume, ref_price, first_seen_at
             FROM strategy_inputs JOIN strategy_sessions USING (trade_date)
             WHERE symbol=? AND trade_date=? AND first_seen_at<=?
-        ''', [lot.asset, ctx.day, ctx.now]).fetchone()
+        ''', [lot.asset, ctx.day, ctx.known]).fetchone()
 
     # Lịch sử điều chỉnh chỉ được làm tham chiếu phiên liền trước nếu đã biết
-    # khi đặt lệnh. Không dùng làm giá khớp/định giá hoặc lấp lỗ hổng bảng giá.
+    # trước giờ mở cửa. Không dùng làm giá khớp/định giá hoặc lấp lỗ hổng bảng giá.
     ref = None
     if placed:
         prior = _previous(ctx)
@@ -57,14 +57,14 @@ def _quote(ctx, lot, placed):
                 SELECT close FROM raw_etf_prices WHERE symbol=? AND trade_date=?
                   AND price_basis IN ('board','chart_adjusted') AND first_seen_at<=?
                 ORDER BY price_basis='board' DESC, first_seen_at DESC LIMIT 1
-            ''', [lot.asset, prior, placed]).fetchone()
+            ''', [lot.asset, prior, datetime.combine(ctx.day, time(9), VN)]).fetchone()
             if row:
                 ref = row[0]
     return ctx.con.execute('''
         SELECT 'HOSE', open, high, low, close, volume, ?, first_seen_at
         FROM raw_etf_prices WHERE symbol=? AND trade_date=? AND price_basis='board'
           AND first_seen_at<=? ORDER BY first_seen_at DESC LIMIT 1
-    ''', [ref, lot.asset, ctx.day, ctx.now]).fetchone()
+    ''', [ref, lot.asset, ctx.day, ctx.known]).fetchone()
 
 
 def _tick(exchange, asset, price):
@@ -160,7 +160,7 @@ def _rights(ctx, lot, quote):
             OR (exright_date IS NULL AND event_code IN ('DIV','ISS')
                 AND coalesce(record_date, payout_date, listing_date, issue_date, public_date, ?)>?))
         ORDER BY id
-    ''', [lot.asset, ctx.now, ctx.day, ctx.day, ctx.day, ctx.day, acquired,
+    ''', [lot.asset, ctx.known, ctx.day, ctx.day, ctx.day, ctx.day, acquired,
           ctx.day, ctx.day, acquired]).fetchall()
     actions = {}
     cash, ratio = Decimal(0), Decimal(0)

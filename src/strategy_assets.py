@@ -5,6 +5,7 @@ import json
 import pandas as pd
 
 from .dq import SchemaError
+from .simulation.model import closing_day
 from .sources import acb, etf, pnj, vinacapital
 
 
@@ -107,17 +108,18 @@ def save_feed(con, feed: str, frame: pd.DataFrame, observed: datetime) -> tuple[
     if frame.empty:
         raise SchemaError(f"{feed}: bảng trống")
     if date_field == "observed_date":
-        # Trang không cho ngày hiệu lực; chỉ biết biểu này từ lúc đọc trang.
-        frame[date_field] = observed.date()
+        # Trang không cho ngày hiệu lực. Ghi cho ngày đang chốt: lượt trễ qua nửa đêm
+        # vẫn thuộc ngày trước, first_seen_at giữ giờ đọc thật.
+        frame[date_field] = closing_day(observed)
     latest = frame[date_field].max()
     if date_field == "quoted_at":
         if latest > observed:
             raise SchemaError(f"{feed}: báo giá tương lai {latest}")
         latest = latest.date()
-    age = (observed.date() - latest).days
-    if age < 0 or age > max_age:
+    age = max(0, (closing_day(observed) - latest).days)
+    if latest > observed.date() or age > max_age:
         raise SchemaError(f"{feed}: ngày {latest}, độ trễ {age} ngày ngoài [0,{max_age}]")
-    if feed == "etf" and latest == observed.date() and observed.hour < 15:
+    if feed == "etf" and latest > closing_day(observed):
         raise SchemaError("ETF: chưa đóng cửa phiên")
     count = append_changes(con, table, frame, observed)
     return count, latest.isoformat(), f"{feed}: {len(frame)} dòng, trễ {age} ngày"

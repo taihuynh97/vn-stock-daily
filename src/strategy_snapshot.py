@@ -1,9 +1,10 @@
 """Chốt một lần mỗi phiên, độc lập với mart bị ghi đè khi dbt build lại."""
-from datetime import datetime
+from datetime import date, datetime
 import json
 
 from . import graham_screen
 from .dq import SchemaError
+from .simulation.model import closing_day
 
 # Chỉ lưu các trường phễu sử dụng, không sao chép facts/toàn bộ scorecard.
 _FIELDS = sorted((graham_screen.REQUIRED_COLUMNS | set(graham_screen.OUTPUT_COLUMNS))
@@ -32,13 +33,13 @@ def init_snapshots(con) -> None:
     """)
 
 
-def snapshot(con, observed: datetime) -> int:
-    """Bên gọi quản lý transaction. Không chốt ảnh lùi ngày khi chạy lại."""
-    day = observed.date()
+def snapshot(con, observed: datetime, day: date | None = None) -> int:
+    """Bên gọi quản lý transaction. Chỉ chốt phiên vừa đóng; first_seen_at giữ giờ thật."""
+    day = day or closing_day(observed)
     if con.execute("SELECT 1 FROM strategy_sessions WHERE trade_date=?", [day]).fetchone():
         return 0
-    if day.weekday() >= 5 or observed.hour < 15:
-        raise SchemaError("Chỉ chốt sau khi đóng cửa phiên trong ngày (giờ VN)")
+    if day.weekday() >= 5 or day > closing_day(observed):
+        raise SchemaError("Chỉ chốt phiên đã đóng cửa (giờ VN)")
     benchmark = con.execute("""
         SELECT max(trade_date), arg_max(close, trade_date),
                CASE WHEN count(close)=200 THEN avg(close) END

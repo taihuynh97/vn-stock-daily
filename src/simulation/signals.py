@@ -1,4 +1,5 @@
 """Tín hiệu sau đóng cửa, chỉ từ ảnh đã biết khi chốt sổ trong ngày."""
+from datetime import datetime, time
 import json
 from itertools import chain
 from math import isfinite
@@ -137,12 +138,12 @@ def read_market(ctx: Context) -> dict:
         session = ctx.con.execute('''
             SELECT first_seen_at, config_version, screen_config, vnindex_close, vnindex_ma200, priced_symbols
             FROM strategy_sessions WHERE trade_date=? AND first_seen_at<=?
-        ''', [ctx.day, ctx.now]).fetchone()
+        ''', [ctx.day, ctx.known]).fetchone()
         if not session:
             return result
         seen, version, config, close, ma, priced = session
         seen = seen.astimezone(VN)
-        if seen.date() != ctx.day or not close or close <= 0 or not isfinite(close):
+        if seen < datetime.combine(ctx.day, time(15), VN) or not close or close <= 0 or not isfinite(close):
             return result
         metrics.update(first_seen_at=seen.isoformat(), snapshot_config_version=version,
                        vnindex_close=close, vnindex_ma200=ma if ma and isfinite(ma) else None,

@@ -1,5 +1,5 @@
 """Đối chứng mua và giữ. Mỗi lần chạy chốt tối đa một ảnh mỗi ngày giờ VN."""
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
 
@@ -7,7 +7,7 @@ import yaml
 
 from . import admission, equity, funds, milestones, portfolio, savings, store, stress
 from .book import Book
-from .model import Calendar, Context, Lot, Mark, VN
+from .model import Calendar, Context, Lot, Mark, VN, closing_day, known_until, stamp
 
 CONFIG = Path(__file__).resolve().parents[2] / 'config' / 'simulation.yml'
 
@@ -84,6 +84,7 @@ def _stress_books(con, run_id, rules, now, cutoff):
 
 
 def _advance(con, run_id, now, new_rules, observations=None):
+    final = closing_day(now)
     prev = con.execute('SELECT mode, started_at, rules, parent_id FROM sim_runs WHERE run_id=?',
                        [run_id]).fetchone()
     if prev:
@@ -96,25 +97,24 @@ def _advance(con, run_id, now, new_rules, observations=None):
         start = started.astimezone(VN).date()
         cutoff = con.execute('SELECT max(cutoff) FROM sim_daily WHERE run_id=?', [run_id]).fetchone()[0]
         last = cutoff.astimezone(VN).date()
-        if last >= now.date():
+        if last >= final:
             return 0
         day = last + timedelta(days=1)
     else:
         rules = new_rules if new_rules is not None else load_rules()
         if 'trial' in rules and observations is None:
             raise ValueError('Mở đợt bằng lệnh trials để kiểm tra đủ dữ liệu')
-        mode, start = ('trial' if 'trial' in rules else 'hold'), now.date()
+        mode, start = ('trial' if 'trial' in rules else 'hold'), final
         day = start
         cutoff = None
+        if calendar(rules).missed(day, now):
+            raise ValueError('Phiên kế tiếp đã mở cửa; mở sổ mới sau 15:15')
         con.execute('INSERT INTO sim_runs VALUES (?,?,NULL,?,?,?,?)',
-                    [run_id, mode, now, rules['version'], rules['capital_vnd'], store.encode(rules)])
+                    [run_id, mode, stamp(now, day), rules['version'], rules['capital_vnd'], store.encode(rules)])
     cal = calendar(rules)
-    invoked = now
     if mode == 'trial' and rules['window'] == 'week':
-        end = start + timedelta(days=rules['trial']['weekly_days'])
-        if now.date() > end:
-            now = datetime.combine(end, time.max, tzinfo=VN)
-        if day > end:
+        final = min(final, start + timedelta(days=rules['trial']['weekly_days']))
+        if day > final:
             return 0
     reviews = portfolio.restore(con, run_id) if mode == 'trial' else {}
     capital = rules['capital_vnd']
@@ -133,20 +133,21 @@ def _advance(con, run_id, now, new_rules, observations=None):
         raise ValueError('Chưa cấu hình đối chứng')
     groups = [(run_id, rules, books, reviews)]
     if mode == 'trial' and rules['window'] == 'long' and 'evaluation' in rules['trial']:
-        groups.extend(_stress_books(con, run_id, rules, now, cutoff))
+        groups.extend(_stress_books(con, run_id, rules, stamp(now, day), cutoff))
     # Khi nâng cấp một đợt cũ, không dùng tin công bố sau giờ đã chốt của sổ gốc.
     cutoffs = {}
     if mode == 'exit' and 'trial' in rules:
-        cutoffs = {d: at.astimezone(VN) for d, at in con.execute('''
-            SELECT day, observed_at FROM sim_trial_days
+        cutoffs = {d: (at.astimezone(VN), seen.astimezone(VN)) for d, at, seen in con.execute('''
+            SELECT day, observed_at, coalesce(try_cast(inputs ->> 'known_at' AS TIMESTAMPTZ), observed_at)
+            FROM sim_trial_days
             WHERE run_id=? AND day BETWEEN ? AND ? AND observed_at<=?
-        ''', [parent, day, now.date(), now]).fetchall()}
+        ''', [parent, day, final, now]).fetchall()}
     count = 0
-    while books and day <= now.date():
+    while books and day <= final:
         if str(day.year) not in rules['holidays']:
             raise ValueError(f'Chưa có lịch nghỉ {day.year}')
-        at = cutoffs.get(day) or (now if day == now.date() else datetime.combine(day, time.max, tzinfo=VN))
-        ctx = Context(con, at, cal, rules)
+        at, known = cutoffs.get(day) or (stamp(now, day), known_until(now, day))
+        ctx = Context(con, at, cal, rules, known)
         market = evidence = None
         if mode == 'trial':
             key = (rules['version'], at)
@@ -160,13 +161,14 @@ def _advance(con, run_id, now, new_rules, observations=None):
                 raise ValueError('Không đủ nguồn để mở đợt chung')
             # Các cổng của toàn thị trường đã lưu tại strategy_inputs; giữ riêng
             # phễu, cờ ứng viên và dữ liệu ra quyết định theo đúng phiên bản.
-            evidence = store.encode({k: v for k, v in market.items() if k != 'gates'})
+            evidence = store.encode({k: v for k, v in market.items() if k != 'gates'} | {'known_at': known})
         count += len(books)  # Không cộng các bản kiểm tra độ nhạy vào số sổ chính.
         for name, frozen, accounts, prior in groups:
             if evidence is not None:
                 con.execute('INSERT INTO sim_trial_days VALUES (?,?,?,?)', [name, day, at, evidence])
-            account_ctx = ctx if name == run_id else Context(con, at, cal, frozen)
-            _advance_books(account_ctx, name, mode, accounts, prior, market, day == start, at != invoked)
+            account_ctx = ctx if name == run_id else Context(con, at, cal, frozen, known)
+            _advance_books(account_ctx, name, mode, accounts, prior, market, day == start,
+                           cal.missed(day, now))
         day += timedelta(days=1)
     return count
 
@@ -271,7 +273,7 @@ def _advance_milestone(con, parent, child, cutoff, now):
 
 def advance_milestones(con, now, parent=None):
     """Tất toán theo chỉ thị định trước; không ghi ngược vào sổ thử."""
-    for source, child, cutoff in milestones.due(con, now, parent):
+    for source, child, cutoff in milestones.due(con, stamp(now, closing_day(now)), parent):
         store.atomic(con, _advance_milestone, source, child, cutoff, now)
 
 

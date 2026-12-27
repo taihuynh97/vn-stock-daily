@@ -1,13 +1,15 @@
 """python -m src.strategy_data {assets,market,report} — dữ liệu, không đặt lệnh."""
 import argparse
-from datetime import datetime
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import duckdb
 from dotenv import load_dotenv
 
-from . import strategy_assets as assets, strategy_snapshot, warehouse
+from . import session_sync, strategy_assets as assets, strategy_snapshot, warehouse
 from .dq import SchemaError
+from .simulation import engine
+from .simulation.model import closing_day
 from .sources import etf
 from .sources.http import SourceError
 
@@ -29,6 +31,11 @@ def collect(con) -> int:
     assets.init_assets(con)
     failures = 0
     for feed, (table, _, _) in assets.FEEDS.items():
+        now = _now()
+        if feed == "etf" and now.weekday() < 5 and now.time() >= time(8, 30) and closing_day(now) < now.date():
+            # Bảng giá đã đổi sang phiên đang chạy, chưa có giá đóng cửa để lưu.
+            _log(con, table, 0, "skipped", "", "etf: phiên hôm nay chưa đóng")
+            continue
         try:
             frame = assets.fetch_assets(feed)
             result = assets.save_feed(con, feed, frame, _now())
@@ -56,33 +63,35 @@ def collect(con) -> int:
     return failures
 
 
+def _session_ready(con, day) -> bool:
+    """Bảng giá hoặc lịch sử giá của đúng phiên đã nạp, thiếu không quá ngưỡng của job giá."""
+    row = con.execute("""
+        SELECT status FROM etl_load_log
+        WHERE job_name='warehouse_daily' AND target_table='raw_price_daily' AND watermark=?
+          AND status IN ('ok','partial') ORDER BY run_at DESC LIMIT 1
+    """, [day.isoformat()]).fetchone()
+    return bool(row) and (row[0] == "ok" or not session_sync.is_broken(con, day.isoformat()))
+
+
 def close_market(con, observed: datetime) -> None:
-    day = observed.date().isoformat()
     strategy_snapshot.init_snapshots(con)
-    if observed.weekday() >= 5:
-        _log(con, "strategy_sessions", 0, "skipped", day, "cuối tuần")
+    calendar = engine.calendar(engine.load_rules())
+    day = closing_day(observed)
+    while not calendar.working(day):
+        day -= timedelta(days=1)
+    if con.execute("SELECT 1 FROM strategy_sessions WHERE trade_date=?", [day]).fetchone():
+        _log(con, "strategy_sessions", 0, "ok", day.isoformat(), "đã chốt trước đó")
         return
-    # Ngày nghỉ: chính job giá đã so ngày bảng giá với ngày chạy.
-    prices = con.execute("""
-        SELECT status, watermark, notes FROM etl_load_log
-        WHERE job_name='warehouse_daily' AND target_table='raw_price_daily'
-          AND cast(run_at AS DATE)=?::DATE
-        ORDER BY run_at DESC LIMIT 1
-    """, [day]).fetchone()
-    if prices and prices[0] == "skipped" and (prices[2] or "").startswith("holiday ("):
-        _log(con, "strategy_sessions", 0, "skipped", day, prices[2])
-        return
-    if not prices or prices[:2] != ("ok", day):
-        raise SchemaError(f"Chưa nạp đủ giá phiên {day}: {prices}")
+    if not _session_ready(con, day):
+        raise SchemaError(f"Chưa nạp đủ giá phiên {day}")
     con.begin()
     try:
-        n = strategy_snapshot.snapshot(con, observed)
+        n = strategy_snapshot.snapshot(con, observed, day)
         con.commit()
     except (SchemaError, duckdb.Error, ValueError, KeyError):
         con.rollback()
         raise
-    _log(con, "strategy_sessions", int(n > 0), "ok", day,
-         f"{n} mã, hai phễu" if n else "đã chốt trước đó")
+    _log(con, "strategy_sessions", 1, "ok", day.isoformat(), f"{n} mã, hai phễu")
 
 
 def report(con) -> None:

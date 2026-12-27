@@ -145,6 +145,54 @@ def test_published_holidays_reach_open_runs_without_new_version(db, rules):
     assert engine.run(db, run, datetime(2026, 8, 12, 18, tzinfo=VN), None) == 16
 
 
+def _seen_later(db, at, delay):
+    for table in ('strategy_sessions', 'raw_etf_prices', 'raw_gold_quotes', 'raw_deposit_rates',
+                  'raw_fund_terms', 'raw_fund_nav'):
+        db.execute(f'UPDATE {table} SET first_seen_at=? WHERE first_seen_at=?', [at + delay, at])
+
+
+def _books(db):
+    return (db.execute('''SELECT run_id, book, day, cash, reserved, receivable, total, exit_value, pnl, status
+                          FROM sim_daily ORDER BY ALL''').fetchall(),
+            db.execute('''SELECT run_id, book, day, seq, asset, kind, cash_delta, units_delta, fee, tax
+                          FROM sim_ledger ORDER BY ALL''').fetchall())
+
+
+def test_late_cron_gives_same_books_as_on_time(db, rules, tmp_path):
+    """Lịch GitHub trễ qua nửa đêm: cùng quyết định, cùng khớp, cùng số dư."""
+    days = [FRI, MON, MON + timedelta(days=1), MON + timedelta(days=2)]
+    for at in days:
+        inputs(db, at)
+        assert not trials.schedule(db, at, rules)[1]
+    expected = _books(db)
+    for table in ('sim_runs', 'sim_decisions', 'sim_ledger', 'sim_daily', 'sim_trial_days', 'sim_reviews'):
+        db.execute(f'DELETE FROM {table}')
+    delay = timedelta(hours=8)  # 02:00 hôm sau
+    for at in days:
+        _seen_later(db, at, delay)
+        assert not trials.schedule(db, at + delay, rules)[1]
+        assert not any(trials.schedule(db, at + delay + timedelta(hours=1), rules)[0].values())
+    assert _books(db) == expected
+    assert db.execute('SELECT count(*) FROM sim_daily WHERE cutoff::DATE<>day').fetchone()[0] == 0
+
+
+def test_no_decision_once_next_session_opened(db, rules):
+    inputs(db, FRI)
+    run = start(db, rules)
+    inputs(db, MON)
+    morning = MON.replace(hour=10) + timedelta(days=1)
+    # Thứ Hai mất ảnh cả đêm: đợi đến khi hết hạn quyết định mới chốt, không khóa sớm.
+    db.execute('DELETE FROM strategy_sessions WHERE trade_date=?', [MON.date()])
+    counts, issues = trials.schedule(db, MON.replace(hour=23), rules)
+    last = lambda: db.execute('SELECT max(day) FROM sim_daily WHERE run_id=?', [run]).fetchone()[0]  # noqa: E731
+    assert issues and last() == (MON - timedelta(days=1)).date()  # cuối tuần còn sót vẫn hạch toán
+    counts, issues = trials.schedule(db, morning, dict(rules, version='next'))
+    assert last() == MON.date() and issues
+    assert not any(name.startswith('trial:next') for name in counts)
+    with pytest.raises(ValueError, match='sau 15:15'):
+        engine.run(db, 'new', morning, dict(engine.load_rules(), benchmarks=['CASH']))
+
+
 def test_no_opening_on_incomplete_data_or_future_revision(db, rules):
     inputs(db, FRI, gold=False)
     db.execute("INSERT INTO raw_gold_quotes VALUES ('Nhẫn Trơn PNJ 999.9','Hồ Chí Minh',?,14000000,14300000,'p',?)", [FRI, MON])

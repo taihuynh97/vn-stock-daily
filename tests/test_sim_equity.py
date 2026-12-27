@@ -165,9 +165,9 @@ def test_stale_mark_never_executes(market):
     assert lot.units == 100 and not lot.receivables
 
 
-def test_etf_board_only_and_reference_known_at_placement(db):
+def test_etf_board_only_and_reference_known_before_open(db):
     etf(db, -1, 20_000, 'chart_adjusted')
-    etf(db, -1, 18_000, seen=at(-1) + timedelta(minutes=1))
+    etf(db, -1, 18_000, seen=at(0))  # đính chính sau giờ mở cửa, không dùng
     etf(db, 0, 10_000, 'chart_adjusted')
     etf(db, 0, 20_000)
     etf(db, 0, 19_000, seen=at(1))

@@ -58,20 +58,48 @@ def test_snapshot_rollback_and_recovery(market):
     assert market.execute("SELECT count(*) FROM strategy_inputs").fetchone()[0] == 4
 
 
-def test_no_phantom_or_partial_market(market):
+def test_late_or_weekend_run_closes_last_session_once(market):
+    """Cron trễ qua nửa đêm hoặc sang cuối tuần vẫn chốt đúng phiên thứ Sáu."""
+    late = NOW + timedelta(hours=9)
+    job.close_market(market, late)
     job.close_market(market, NOW + timedelta(days=1))
-    market.execute("UPDATE etl_load_log SET status='skipped', notes='holiday (board trading_date 2026-08-06)'")
-    job.close_market(market, NOW)
+    assert market.execute("SELECT trade_date, first_seen_at FROM strategy_sessions").fetchall() == [(DAY, late)]
+
+
+def test_no_phantom_or_partial_market(market, monkeypatch):
+    # Giữa phiên thứ Hai: phiên đóng gần nhất vẫn là thứ Sáu, không chốt giá đang chạy.
     market.execute("UPDATE etl_load_log SET status='partial'")
+    monkeypatch.setattr(job.session_sync, 'is_broken', lambda con, day: day == '2026-08-07')
+    with pytest.raises(SchemaError, match="nạp đủ giá phiên 2026-08-07"):
+        job.close_market(market, NOW + timedelta(days=2, hours=17))
+    monkeypatch.undo()
+    market.execute("UPDATE etl_load_log SET status='skipped'")
     with pytest.raises(SchemaError, match="nạp đủ"):
         job.close_market(market, NOW)
     market.execute("UPDATE etl_load_log SET status='ok'")
-    with pytest.raises(SchemaError, match="đóng cửa"):
+    with pytest.raises(SchemaError, match="2026-08-06"):
         job.close_market(market, NOW.replace(hour=9))
     market.execute("DELETE FROM fct_index_daily WHERE trade_date=?", [DAY])
     with pytest.raises(SchemaError, match="VNINDEX"):
         job.close_market(market, NOW)
     assert market.execute("SELECT count(*) FROM strategy_sessions").fetchone()[0] == 0
+
+
+def test_rates_after_midnight_belong_to_closed_day():
+    with duckdb.connect() as con:
+        assets.init_assets(con)
+        late = NOW + timedelta(hours=9)
+        rates = pd.DataFrame([dict(product='online_lck', tenor='1M', annual_pct=4.0, min_vnd=None,
+                                   tier_max_exclusive_vnd=200_000_000, early_withdrawal_terms='r', source_url='a')])
+        assets.save_feed(con, 'rates', rates, late)
+        assert con.execute("SELECT observed_date, first_seen_at FROM raw_deposit_rates").fetchone() == (DAY, late)
+
+
+def test_board_during_session_is_skipped_not_failed(market, monkeypatch):
+    monkeypatch.setattr(assets, 'fetch_assets', lambda feed: (_ for _ in ()).throw(http.SourceError(feed)))
+    monkeypatch.setattr(job, '_now', lambda: NOW.replace(hour=10))
+    assert job.collect(market) == len(assets.FEEDS) - 1
+    assert market.execute("SELECT status FROM etl_load_log WHERE target_table='raw_etf_prices'").fetchall() == [('skipped',)]
 
 
 def _nav(value, day=DAY):

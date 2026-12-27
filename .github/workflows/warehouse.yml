@@ -57,6 +57,7 @@ jobs:
         run: dbt build --profiles-dir . --no-partial-parse
 
       - name: Chốt dữ liệu và hai phễu chiến lược sau dbt
+        if: ${{ !cancelled() }}
         env:
           WAREHOUSE_DB: "md:vn_market"
           motherduck_token: ${{ secrets.MOTHERDUCK_TOKEN }}

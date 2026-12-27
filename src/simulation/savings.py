@@ -79,12 +79,12 @@ def _open(ctx: Context, lot: Lot, interest: int = 0) -> Mark:
         raise ValueError('Sản phẩm hoặc kỳ hạn tiền gửi ACB không hỗ trợ')
     renewing = lot.units > 0
     amount = lot.units + interest if renewing else lot.reserved
-    cutoff = ctx.now
+    cutoff = ctx.known
     if not renewing:
         placed = datetime.fromisoformat(lot.placed).astimezone(VN)
         if placed > ctx.now:
             return Mark(0, 0, None)
-        if placed.date() == ctx.day:
+        if placed.date() == ctx.day and placed < ctx.now:
             cutoff = placed
         if product == 'traditional_lck' and not ctx.calendar.working(ctx.day):
             return Mark(0, 0, None)
@@ -127,7 +127,7 @@ def _early(ctx: Context, lot: Lot, days: int) -> Mark:
     interest = fee = 0
     rate = None
     if days >= rules['no_interest_days']:
-        rate = _rate(ctx, 'demand', 'demand', ctx.now)
+        rate = _rate(ctx, 'demand', 'demand', ctx.known)
         if rate is None:
             return Mark(value, None, ctx.day, 'Thiếu lãi suất không kỳ hạn ACB để tính rút trước hạn')
         interest = _interest(lot.units, rate['annual_pct'], days)

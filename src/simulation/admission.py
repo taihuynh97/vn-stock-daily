@@ -1,9 +1,9 @@
 """Điều kiện mở *cùng lúc* các sổ có thể so sánh. Không kiếm giá thay thế."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from ..strategy_assets import FEEDS
 from . import funds
-from .model import Context, VN
+from .model import Context, VN, closing_day
 from .signals import read_market
 
 ETF = 'E1VFVN30'
@@ -12,14 +12,14 @@ DEPOSIT = 'ACB:1M'
 
 
 def _sources(ctx):
-    con, at, day = ctx.con, ctx.now, ctx.day
+    con, known, day = ctx.con, ctx.known, ctx.day
     seen = {}
     # Không lấy lịch sử ETF đã điều chỉnh để chứng minh có phiên giao dịch.
     board = con.execute('''
         SELECT first_seen_at, close, volume FROM raw_etf_prices
         WHERE symbol=? AND price_basis='board' AND trade_date=? AND first_seen_at<=?
         ORDER BY first_seen_at DESC LIMIT 1
-    ''', [ETF, day, at]).fetchone()
+    ''', [ETF, day, known]).fetchone()
     if board and board[1] > 0 and board[2] > 0:
         seen[ETF] = board[0].astimezone(VN).isoformat()
     gold = ctx.rules['gold']
@@ -27,7 +27,7 @@ def _sources(ctx):
         SELECT product, quoted_at, first_seen_at, bid_vnd_chi, ask_vnd_chi
         FROM raw_gold_quotes WHERE quoted_at<=? AND first_seen_at<=? AND region=?
         QUALIFY row_number() OVER (PARTITION BY product ORDER BY quoted_at DESC, first_seen_at DESC)=1
-    ''', [at, at, gold['region']]).fetchall()
+    ''', [ctx.now, known, gold['region']]).fetchall()
     for name, product in gold['products'].items():
         for label, quoted, observed, bid, ask in quotes:
             if label == product and quoted.astimezone(VN).date() == day and 0 < bid <= ask:
@@ -37,7 +37,7 @@ def _sources(ctx):
         FROM raw_deposit_rates WHERE observed_date=? AND first_seen_at<=?
           AND (product=? OR (product='demand' AND tenor='demand'))
         QUALIFY row_number() OVER (PARTITION BY tenor ORDER BY first_seen_at DESC)=1
-    ''', [day, at, ctx.rules['savings']['product']]).fetchall()
+    ''', [day, known, ctx.rules['savings']['product']]).fetchall()
     for term, observed, pct, minimum, ceiling in rates:
         if not 0 <= pct < 100:
             continue
@@ -52,11 +52,11 @@ def _sources(ctx):
             SELECT nav_date, first_seen_at, nav_vnd FROM raw_fund_nav
             WHERE symbol=? AND nav_date<=? AND first_seen_at<=?
             ORDER BY nav_date DESC, first_seen_at DESC LIMIT 1
-        ''', [symbol, day, at]).fetchone()
+        ''', [symbol, day, known]).fetchone()
         if nav and nav[2] > 0 and day - nav[0] <= timedelta(days=FEEDS['nav:' + symbol][2]):
             seen[symbol + ':NAV'] = nav[1].astimezone(VN).isoformat()
-        terms = funds._terms(ctx, symbol, at)
-        if terms and terms['seen'][:10] == day.isoformat():
+        terms = funds._terms(ctx, symbol, ctx.now)
+        if terms and closing_day(datetime.fromisoformat(terms['seen'])) == day:
             seen[symbol + ':terms'] = terms['seen']
     return seen
 

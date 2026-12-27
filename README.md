@@ -102,7 +102,7 @@ python -m src.simulation exit --target thu-rut-01    # tạo bản sao ở mốc
 python -m src.simulation run --run-id thu-rut-01     # các ngày sau, đến khi tiền về
 ```
 
-- `run` chốt **một lần/ngày giờ Việt Nam**. Chạy lại không sửa ngày cũ. Bỏ lỡ ngày thì xử lý tuần tự theo thông tin đã biết đến cuối từng ngày; không tạo lịch sử trước ngày mở sổ. Đổi [cấu hình](config/simulation.yml) cần tăng `version` và chọn `--run-id` mới. Riêng lịch nghỉ thì không: đợt đang chạy tự nhận các ngày chưa chốt. Nguồn lịch: [VSDC 2026](https://vsdc.vn/vi/ad/189388) (bổ sung [2/1](https://vsdc.vn/vi/ad/190545), [24/11](https://vsdc.vn/en/ad/202680)) và [HNX 2027](https://hnx.vn/vi-vn/chi-tiet-lich-nghi-gd-60024060.html?_page=1); cần thêm năm mới trước ngày 1/1.
+- `run` chốt **một lần/ngày giờ Việt Nam**, cho ngày vừa đóng: từ 15:15 hôm nay đến trước 15:15 hôm sau đều là chốt cho hôm nay. Chạy lại không sửa ngày cũ. Bỏ lỡ ngày thì xử lý tuần tự theo thông tin đã biết đến cuối từng ngày; không tạo lịch sử trước ngày mở sổ. Đổi [cấu hình](config/simulation.yml) cần tăng `version` và chọn `--run-id` mới. Riêng lịch nghỉ thì không: đợt đang chạy tự nhận các ngày chưa chốt. Nguồn lịch: [VSDC 2026](https://vsdc.vn/vi/ad/189388) (bổ sung [2/1](https://vsdc.vn/vi/ad/190545), [24/11](https://vsdc.vn/en/ad/202680)) và [HNX 2027](https://hnx.vn/vi-vn/chi-tiet-lich-nghi-gd-60024060.html?_page=1); cần thêm năm mới trước ngày 1/1.
 - Xem `sim_runs` (luật đã chốt), `sim_decisions`, `sim_orders`, `sim_ledger` và `sim_daily`. `cash` gồm cả tiền giữ chỗ; chỉ `available` được chi. `total` gồm cả tiền chờ về, vị thế và lãi tích lũy. `exit_value` là ước tính sau chi phí ở giá đã biết, **không phải số tiền rút ngay**. Bản sao giữ các cam kết đã đặt, bán khi đủ điều kiện và theo dõi đến khi nhận tiền, không đụng vào sổ gốc.
 - `pending`: còn lệnh, quyền hoặc tiền chờ. `unconfirmed`: xem `warnings` và ngày giá trong `positions`; không lấy giá cũ để khớp. Lãi/lỗ bỏ trống khi thiếu xác nhận hoặc chưa khớp mua. Lệnh mua bị từ chối được thử lại ở lần chốt tiếp theo, không ghi đè lịch sử. Chưa xếp hạng chiến lược.
 
@@ -118,7 +118,7 @@ python -m src.simulation run --run-id thu-rut-01     # các ngày sau, đến kh
 ### Thử chiến lược theo nhóm (Phase 3)
 
 ```bash
-python -m src.simulation trials                    # sau market + assets, từ 15:00 giờ VN
+python -m src.simulation trials                    # sau market + assets
 python -m src.simulation report --run-id "$ID"     # dùng mã đợt in ra bởi trials
 ```
 
@@ -139,9 +139,10 @@ cũ, hoãn xét lại; không diễn giải thành thị trường giảm. Phễ
 rỗng thì không giao dịch kỳ đó. Cờ mới ở cổ phiếu đã nắm giữ được ghi hằng
 ngày, không tự bán ngoài kỳ. Không rút tiền gửi sớm hoặc ứng tiền bán.
 
-`trials` chỉ mở đợt khi có đủ hai phễu, tín hiệu và nguồn đối chứng. Nếu chậm,
-lần dự phòng vẫn hạch toán các sổ đã mở theo bằng chứng có được; không tạo
-quyết định bù cho ngày đã lỡ. Xem `sim_trial_days` (ảnh tín hiệu, kết quả lọc
+`trials` chỉ mở đợt khi có đủ hai phễu, tín hiệu và nguồn đối chứng. Chạy trễ qua
+đêm vẫn ra quyết định như đúng giờ, miễn là **trước 09:00 của phiên kế tiếp**. Sau
+mốc đó chỉ hạch toán, không đặt lệnh bù vì giá mở cửa đã biết. Chưa có ảnh phiên
+thì đợi, không khóa ngày. Xem `sim_trial_days` (ảnh tín hiệu, kết quả lọc
 và nguồn), `sim_decisions` (lý do), `sim_reviews` (mục tiêu %, tỷ trọng thực tế
 theo điểm cơ bản, cờ và ngày xét lại). Thay [luật thử](config/trials.yml),
 phễu hoặc chi phí phải tăng phiên bản tương ứng. Sổ cũ giữ nguyên luật đã lưu.
@@ -193,7 +194,7 @@ Không có kết quả quá khứ giả lập: kho không lưu giá vàng hai ch
 | Workflow | Lịch (giờ VN) | Việc |
 |---|---|---|
 | `warehouse.yml` | 15:30 và 20:30 T2–T6 | giá EOD + chỉ số + tỷ giá, tự lấp phiên lỡ trong 5 phiên gần nhất, dbt build; báo fail khi còn phiên thiếu giá; sau dbt chốt hai phễu |
-| `strategy-assets.yml` | 17:37 và 21:37 hằng ngày | Lần đầu thu dữ liệu, chốt đối chứng và chạy `trials`. Lần tối chốt dự phòng các đợt thử, không ghi lại ngày đã chốt. |
+| `strategy-assets.yml` | ngay sau `warehouse.yml`, và 17:37 hằng ngày | thu vàng, tiết kiệm, quỹ, ETF; chốt đối chứng và chạy `trials`. Lượt 17:37 dành cho cuối tuần và dự phòng, không ghi lại ngày đã chốt. |
 | `warehouse-trickle.yml` | 06:07, 11:07, 19:07 | sự kiện DN, BCTC quý, hồ sơ mã mới (nạp rải) |
 | `warehouse-weekly.yml` | 15:30 T7 | tỷ số tài chính, dbt build |
 | `warehouse-monthly.yml` | 16:00 ngày 1 | hồ sơ DN, sở hữu, BCTC năm |

@@ -68,7 +68,8 @@ def _terms(ctx: Context, symbol: str, when: datetime):
         FROM raw_fund_terms WHERE symbol = ? AND observed_date BETWEEN ? AND ?
           AND first_seen_at <= ?
         ORDER BY observed_date DESC, first_seen_at DESC LIMIT 1
-    ''', [symbol, _previous_workday(ctx, when.date()), when.date(), when]).fetchone()
+    ''', [symbol, _previous_workday(ctx, when.date()), when.date(),
+          ctx.known if when == ctx.now else when]).fetchone()
     if not row or row[0] != _FREQUENCY[symbol]:
         return None
     purchase, tiers = row[2], json.loads(row[3])
@@ -128,7 +129,7 @@ def _fill(ctx: Context, lot: Lot) -> str:
         SELECT nav_vnd, first_seen_at, min(first_seen_at) OVER ()
         FROM raw_fund_nav WHERE symbol = ? AND nav_date = ? AND first_seen_at <= ?
         ORDER BY first_seen_at DESC LIMIT 1
-    ''', [lot.asset, order['nav_date'], ctx.now]).fetchone()
+    ''', [lot.asset, order['nav_date'], ctx.known]).fetchone()
     if not row or row[0] <= 0:
         return f"{lot.asset}: chưa có NAV {order['nav_date']} cho kỳ {deal}"
     if row[2] <= datetime.fromisoformat(order['cutoff_at']):
@@ -169,7 +170,7 @@ def advance(ctx: Context, lot: Lot) -> Mark:
         SELECT nav_date, nav_vnd FROM raw_fund_nav
         WHERE symbol = ? AND nav_date <= ? AND first_seen_at <= ?
         ORDER BY nav_date DESC, first_seen_at DESC LIMIT 1
-    ''', [lot.asset, ctx.day, ctx.now]).fetchone()
+    ''', [lot.asset, ctx.day, ctx.known]).fetchone()
     if not row or row[1] <= 0:
         return Mark(None, None, None, warning or f'{lot.asset}: chưa có NAV hợp lệ')
     as_of, nav = row

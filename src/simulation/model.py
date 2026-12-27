@@ -1,10 +1,28 @@
 """Một lô có tối đa một lệnh đang chờ. Số tiền luôn là số nguyên VND."""
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 
 VN = ZoneInfo('Asia/Ho_Chi_Minh')
+_OPEN = time(9)
+_CLOSED = timedelta(hours=15, minutes=15)  # chừa 15 phút cho nguồn chốt số
+
+
+# Lịch GitHub trễ nhiều giờ (12/2026). Sổ bám ngày ĐÃ ĐÓNG chứ không theo ngày chạy:
+# từ 15:15 hôm nay đến trước 15:15 hôm sau đều là chốt cho hôm nay.
+def closing_day(now: datetime) -> date:
+    return (now.astimezone(VN) - _CLOSED).date()
+
+
+def stamp(now: datetime, day: date) -> datetime:
+    """Giờ ghi sổ của `day`; chạy qua nửa đêm thì ghi cuối ngày đó."""
+    return now.astimezone(VN) if now.astimezone(VN).date() == day else datetime.combine(day, time.max, VN)
+
+
+def known_until(now: datetime, day: date) -> datetime:
+    """Hạn dữ liệu được dùng để định giá `day`. Quyết định còn phải qua Calendar.missed."""
+    return min(now.astimezone(VN), datetime.combine(day + timedelta(days=1), time(), VN) + _CLOSED)
 
 
 def money(value) -> int:
@@ -26,13 +44,22 @@ class Calendar:
                 n -= 1
         return day
 
+    def missed(self, day: date, now: datetime) -> bool:
+        """Phiên kế tiếp đã mở: đặt lệnh cho `day` lúc này là biết trước giá."""
+        return now >= datetime.combine(self.after(day), _OPEN, VN)
+
 
 @dataclass(frozen=True)
 class Context:
     con: object
-    now: datetime  # thời điểm chốt, giờ VN
+    now: datetime  # giờ ghi sổ, giờ VN; luôn thuộc ngày đang chốt
     calendar: Calendar
     rules: dict
+    known: datetime = None  # dữ liệu kho thấy đến lúc này; mặc định bằng now
+
+    def __post_init__(self):
+        if self.known is None:
+            object.__setattr__(self, 'known', self.now)
 
     @property
     def day(self) -> date:

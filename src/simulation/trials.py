@@ -1,5 +1,5 @@
 """Lịch chạy tiến: một sổ liên tục và một nhóm mới mỗi tuần đủ dữ liệu."""
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 
 import yaml
@@ -7,7 +7,7 @@ import yaml
 from .. import graham_screen, strategy_assets
 from . import admission, engine, portfolio, store
 from .evaluation import validate
-from .model import Context, VN
+from .model import Context, VN, closing_day, known_until, stamp
 
 CONFIG = engine.CONFIG.with_name('trials.yml')
 
@@ -41,18 +41,18 @@ def schedule(con, now: datetime, rules=None):
     if now.tzinfo is None:
         raise ValueError('Cần giờ có múi giờ')
     now = now.astimezone(VN)
-    if now.hour < 15:
-        return {}, ['Chưa đóng cửa phiên, không chốt sớm']
     rules = rules if rules is not None else load_trial_rules()
-    if str(now.year) not in rules['holidays']:
-        raise ValueError(f'Chưa có lịch nghỉ {now.year}')
+    day = closing_day(now)
+    at = stamp(now, day)
+    if str(day.year) not in rules['holidays']:
+        raise ValueError(f'Chưa có lịch nghỉ {day.year}')
     store.init(con)
     store.atomic(con, engine.refresh_holidays, rules['holidays'])
     strategy_assets.init_assets(con)
     version = rules['version']
     prefix = f'trial:{version}:'
     continuous = prefix + 'long'
-    weekly = prefix + now.strftime('%G-W%V')
+    weekly = prefix + at.strftime('%G-W%V')
     existing = con.execute('''
         SELECT r.run_id, r.rules, (r.started_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::DATE AS opened
         FROM sim_runs r JOIN sim_trial_days d USING (run_id) WHERE mode='trial'
@@ -69,15 +69,21 @@ def schedule(con, now: datetime, rules=None):
         if frozen['version'] == version and frozen != expected:
             raise ValueError('Cấu hình đã đổi nhưng chưa tăng version; giữ nguyên các sổ cũ')
         active[name] = frozen
-    ctx = Context(con, now, engine.calendar(rules), rules)
+    calendar = engine.calendar(rules)
+    ctx = Context(con, at, calendar, rules, known_until(now, day))
+    late = calendar.missed(day, now)
     market = admission.observe(ctx)
     issues = admission.problems(market)
-    cache = {(version, now): market}
-    # Cho phép chạy lại sau khi job giá/dbt hoặc một nguồn đến trễ. Chốt phần
-    # có bằng chứng ở lần dự phòng tối; không khóa ngày từ lần gọi sớm bị lỗi.
-    if issues and ctx.calendar.working(ctx.day) and now.hour < 21:
-        return {}, issues
-    if not issues:
+    cache = {(version, at): market}
+    # Chưa có ảnh phiên thì đợi job giá đến sát giờ mở cửa kế tiếp, vì chốt sớm là mất
+    # quyết định của ngày đó. Thiếu nguồn khác thì chỉ đợi đến 21:00 rồi chốt phần đã có.
+    if issues and calendar.working(day) and not late and (
+            market['error'] or now < at.replace(hour=21, minute=0, second=0, microsecond=0)):
+        # Chỉ hoãn ngày này; các ngày trước còn sót vẫn hạch toán, không đặt lệnh bù.
+        now = known_until(now, day - timedelta(days=1)) - timedelta(microseconds=1)
+    elif late and not {continuous, weekly} <= active.keys():
+        issues = issues or [f'Phiên sau {day} đã mở cửa, không mở đợt mới']
+    elif not issues:
         active.setdefault(continuous, dict(rules, window='long'))
         active.setdefault(weekly, dict(rules, window='week'))
     counts = {}

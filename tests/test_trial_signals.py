@@ -53,7 +53,7 @@ def test_frozen_order_no_live_mart_or_lookahead(ctx):
     assert market['metrics']['screen_source'] == 'strategy_screens'
     json.dumps(market, allow_nan=False)
     for when in [NOW - timedelta(microseconds=1), NOW + timedelta(days=3)]:
-        unavailable = read_market(replace(ctx, now=when))
+        unavailable = read_market(replace(ctx, now=when, known=when))
         assert unavailable['error'] and unavailable['breadth_error']
         assert unavailable['regime'] is None and not unavailable['gates']
         assert not unavailable['screens']['gia_tri']['selected']

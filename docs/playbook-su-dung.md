@@ -26,25 +26,29 @@ Có hai loại đợt:
 
 ## 2. Đưa vào chạy
 
-**Trạng thái ngày 27/12/2026: chưa bật tự động được.** Còn hai việc:
+Sau khi code lên nhánh `main`, hệ thống tự chạy:
 
-1. Code chưa lên nhánh `main`. `main` vừa nhận PR #34, gộp vào sẽ xung đột ở `README.md` và `src/sources/http.py`.
-   PR đó cũng đổi cách job giá ghi nhật ký ngày lễ, nên bước chốt phễu (`strategy_data market`) phải sửa theo.
-2. Lịch GitHub đang trễ nhiều giờ. Trong 25 lượt `warehouse.yml` gần nhất, chỉ 7 lượt chạy trong đúng ngày của phiên.
-   Phần mô phỏng chỉ chốt trong ngày, sau 15:00. Chạy trễ qua nửa đêm thì ngày đó không mở được đợt và không đặt lệnh.
+1. `warehouse-daily` lấy giá cổ phiếu và chốt hai phễu (đặt lịch 15:30 và 20:30).
+2. Vừa xong, `strategy-assets` tự nối tiếp: lấy vàng, tiết kiệm, quỹ, ETF rồi chốt các sổ.
+3. Mỗi ngày có thêm một lượt lúc 17:37 cho cuối tuần, ngày lễ và dự phòng.
 
-Sau khi code đã lên `main`, trong lúc chưa xử lý xong lịch trễ, có thể kích hoạt tay. Lượt chạy tay không phải chờ lịch cron:
+**Lịch GitHub hay trễ nhiều giờ, và điều đó không sao trong đa số trường hợp.** Mỗi lượt chốt cho phiên vừa đóng, không theo ngày chạy.
+Chạy lúc 2 giờ sáng cho kết quả giống hệt chạy lúc 6 giờ chiều.
+
+Giới hạn là **09:00 sáng của phiên kế tiếp**. Trễ quá mốc này, ngày đó chỉ được ghi sổ, không ra quyết định mới, vì lúc ấy giá đã biết trước.
+Với 25 lượt gần nhất tính đến 25/12/2026, khoảng 21 lượt kịp mốc này.
+
+Muốn chắc chắn cho một ngày quan trọng, chạy tay sau 15:30 (không phải chờ lịch):
 
 ```bash
-gh workflow run warehouse.yml          # sau 15:30 ngày giao dịch, chờ chạy xong
-gh workflow run strategy-assets.yml    # sau 17:30 cùng ngày
-gh run list --limit 5                  # xem kết quả
+gh workflow run warehouse.yml     # xong sẽ tự gọi strategy-assets
+gh run list --limit 5             # xem kết quả
 ```
 
-Hoặc vào GitHub → **Actions** → chọn workflow → **Run workflow**. Phải chạy đúng thứ tự trên.
+Hoặc vào GitHub → **Actions** → **warehouse-daily** → **Run workflow**.
 
-Ba secret cần thiết (`MOTHERDUCK_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) đã có sẵn trong repo.
-Vì vậy ngay khi workflow chạy, Telegram sẽ nhận tin thật.
+Ba secret cần thiết (`MOTHERDUCK_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) đã có trong repo.
+Vì vậy khi workflow chạy, Telegram sẽ nhận tin thật.
 
 ## 3. Mở dashboard
 
@@ -147,12 +151,13 @@ chúng ghi vào sổ thật và mỗi ngày chỉ chốt được một lần.
 | `Port 8502 is not available` | Trang vẫn đang chạy. Mở link luôn, hoặc tắt bằng lệnh trên. |
 | `Kho chưa có đủ bảng thị trường` | Đang đọc nhầm file trên máy. Đặt `WAREHOUSE_DB=md:vn_market`. |
 | `Chưa mở đợt mới: Ngoài phiên giao dịch` | Cuối tuần hoặc ngày lễ, bình thường. |
-| `Thiếu ảnh thị trường phiên ...` | `warehouse.yml` chưa chạy xong trong ngày. Chạy nó trước, rồi chạy `strategy-assets.yml`. |
-| `Thiếu nguồn đúng hạn: ...` | Trang nguồn lỗi hoặc đổi cấu trúc. Các đợt đã mở vẫn được hạch toán ở lượt tối. |
+| `Thiếu ảnh thị trường phiên ...` | `warehouse.yml` chưa chạy xong cho phiên đó. Hệ thống tự đợi; muốn nhanh thì chạy tay `warehouse.yml` trước 09:00 phiên kế tiếp. |
+| `Phiên sau ... đã mở cửa, không mở đợt mới` | Lượt chạy quá trễ. Đợt mới sẽ mở ở phiên sau. |
+| `Thiếu nguồn đúng hạn: ...` | Trang nguồn lỗi hoặc đổi cấu trúc. Sau 21:00 các đợt đã mở vẫn được hạch toán với phần dữ liệu đã có. |
 | `Chốt thêm 0 sổ-ngày` | Hôm nay đã chốt, bình thường. |
 | `Cấu hình đã đổi nhưng chưa tăng version` | Tăng `version`, xem [Playbook 2](playbook-chien-luoc.md#2-quy-trình-đổi-tham-số). |
 | `Chưa có lịch nghỉ ...` | Bổ sung lịch nghỉ năm đó, xem [Playbook 2](playbook-chien-luoc.md#6-lịch-nghỉ-việc-bắt-buộc-mỗi-năm). |
-| Sổ không cập nhật hơn một ngày | Xem tab Actions. Ngày bị lỡ được hạch toán bù, nhưng không đặt lệnh bù. |
+| Sổ không cập nhật hơn hai ngày | Xem tab Actions. Ngày bị lỡ được hạch toán bù, nhưng không đặt lệnh bù. |
 
 ## 10. Giới hạn cần nhớ
 
