@@ -94,3 +94,24 @@ def test_header_bat_buoc():
     assert h["Origin"] == "https://trading.vietcap.com.vn/"
     assert "Mozilla/5.0" in h["User-Agent"]
     assert h["Accept"] == "application/json, text/plain, */*"
+
+
+def test_public_document_retries_without_vci_headers(monkeypatch):
+    calls = []
+
+    def request(method, url, *, timeout, **kwargs):
+        calls.append(http.session().prepare_request(requests.Request(method, url, **kwargs)))
+        response = requests.Response()
+        response.status_code = 503 if len(calls) == 1 else 200
+        response._content = b"\x00\xff"
+        return response
+
+    monkeypatch.setattr(http.session(), "request", request)
+    monkeypatch.setattr(http.time, "sleep", lambda _: None)
+    assert http.get_bytes("https://example.org/report.xlsx") == b"\x00\xff"
+    assert len(calls) == 2
+    assert not {"Origin", "Referer", "Content-Type"}.intersection(calls[-1].headers)
+    assert http.post_form_bytes("https://example.org/nav", {"fund": "A B"}) == b"\x00\xff"
+    assert calls[-1].headers["Content-Type"] == "application/x-www-form-urlencoded"
+    assert calls[-1].body == "fund=A+B"
+    assert "Origin" in http.session().headers

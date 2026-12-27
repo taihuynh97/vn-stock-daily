@@ -13,6 +13,14 @@ Graham-VN giá trị (`screen_graham(lens='gia_tri')`).
 ## Các màn hình
 
 - **Tổng quan:** chỉ số, độ rộng thị trường, biểu đồ VN-Index, bản đồ ngành và watchlist.
+- **Thử chiến lược:** chọn đợt chạy và ngày đo từ lúc cấp vốn. Bảng giữ
+  tính lãi/lỗ sau chi phí, sụt giảm từ đỉnh và chênh lệch với chuẩn khóa trước.
+  Bảng rút ở D+7/D+14 tách tiền khả dụng, tiền chờ, ngày nhận đủ và tiền cuối
+  cùng. Vốn về sớm nằm yên không lãi. Đổi đường lợi suất đối chiếu không đổi
+  chuẩn chấm điểm. Chọn một sổ xem lý do, tỷ trọng, vị thế, từng giao dịch
+  và đóng góp. Kho chỉ có sổ đối chứng thì chưa có xếp hạng. Đợt liên tục có
+  thêm **Đánh giá dài hạn**: kiểm định ngoài mẫu, độ nhạy, phần bằng chứng còn
+  thiếu và bộ lọc theo mức chịu lỗ, hạn cần tiền của bạn.
 - **Khám phá & lọc:** tìm theo mã/tên, sàn, ngành, thanh khoản, cổng rủi ro, vùng P/E hiện tại và điểm thành phần.
 - **Hồ sơ mã:** giá điều chỉnh cùng MA20/50/200, 12 quý tài chính gần nhất, scorecard, facts và cờ rủi ro.
 - **Phễu Graham:** danh sách `screen_graham(lens='gia_tri')` với `config_version`.
@@ -26,9 +34,10 @@ pipeline. Dashboard giữ phần mình nhỏ bằng hai cách:
 
 1. Lợi suất 4 khung được **tính sẵn** trong `mart_market_movement` (~1.400
    dòng); app chỉ `SELECT *`.
-2. **Cache 12 giờ** (`CACHE_TTL_SECONDS`): mở trang bao nhiêu lần trong 12 giờ
-   cũng chỉ truy vấn warehouse một lần. Nút "Tải lại dữ liệu ngay" cuối trang
-   bỏ cache — chỉ bấm khi cần.
+2. **Cache 12 giờ** cho dữ liệu thị trường và hồ sơ; nút “Tải lại dữ liệu ngay”
+   bỏ cache. Tab thử chiến lược chỉ tải khi mở, kiểm tra lần chốt hoàn chỉnh
+   và lần cập nhật tất toán trên mỗi lần chạy lại; nút “Cập nhật” đọc lại sổ.
+   Nếu thiếu phiên, NAV hoặc giá đối chứng thì không suy ra lợi nhuận bằng 0.
 
 Nếu mart chưa có trên warehouse (vd. vừa merge, chưa tới lần `dbt build` kế
 tiếp), app tự chạy SQL của model thay thế — chậm và tốn hơn một chút, tự hết

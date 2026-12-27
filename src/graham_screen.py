@@ -16,6 +16,23 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = ROOT / "config" / "graham_screen.yml"
 
+# Cùng một ảnh dữ liệu đầu vào cho MCP và cả hai phễu cuối phiên.
+INPUT_SQL = """
+SELECT s.*, f.current_ratio, f.earnings_cagr_3y, f.revenue_cagr_3y,
+       f.growth_consistency
+FROM mart_stock_scorecard s
+LEFT JOIN (
+    SELECT f.symbol, f.current_ratio, f.earnings_cagr_3y, f.revenue_cagr_3y,
+           f.growth_consistency
+    FROM fct_financial_quarterly f
+    JOIN (SELECT symbol, max(period_end_date) AS ped
+          FROM fct_financial_quarterly
+          WHERE quarter BETWEEN 1 AND 4 GROUP BY 1) m
+      ON m.symbol = f.symbol AND m.ped = f.period_end_date
+    WHERE f.quarter BETWEEN 1 AND 4
+) f USING (symbol)
+"""
+
 REQUIRED_COLUMNS = {
     "symbol", "exchange", "com_class", "market_cap", "market_cap_current",
     "avg_turnover_20d", "data_quality_score", "is_loss_making",

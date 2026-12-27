@@ -1,0 +1,49 @@
+name: strategy-assets
+
+on:
+  # Chạy nối ngay sau job giá. Lịch cron GitHub trễ nhiều giờ (12/2026), hai lịch
+  # riêng thì trễ hai lần và có thể chạy ngược thứ tự.
+  workflow_run:
+    workflows: [warehouse-daily]
+    types: [completed]
+  schedule:
+    - cron: "37 10 * * *"  # 17:37 giờ VN: cuối tuần, ngày lễ và dự phòng
+  workflow_dispatch: {}
+
+concurrency: strategy-assets
+jobs:
+  collect:
+    # Job giá báo đỏ khi thiếu vài phiên vẫn có dữ liệu dùng được; các bước dưới tự kiểm.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      WAREHOUSE_DB: "md:vn_market"
+      motherduck_token: ${{ secrets.MOTHERDUCK_TOKEN }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Thu vàng, lãi suất, quỹ mở và ETF
+        run: python -m src.strategy_data assets
+      - name: Chốt sổ đối chứng ảo (cả khi thiếu một nguồn)
+        if: ${{ !cancelled() }}
+        run: python -m src.simulation run
+      - name: Chốt chiến lược, đối chứng cùng ngày và nhóm tuần
+        if: ${{ !cancelled() }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then args+=(--fallback); fi
+          if [[ -n "$TELEGRAM_BOT_TOKEN" && -n "$TELEGRAM_CHAT_ID" ]]; then
+            args+=(--notify)
+          else
+            echo '::warning::Chưa cấu hình Telegram, chỉ ghi sổ.'
+          fi
+          python -m src.simulation trials "${args[@]}"

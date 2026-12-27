@@ -26,6 +26,7 @@ import streamlit as st  # noqa: E402
 import yaml  # noqa: E402
 
 from dashboard import data as D  # noqa: E402
+from dashboard import trial_view  # noqa: E402
 
 CACHE_TTL_SECONDS = 12 * 3600
 UP_COLOR, DOWN_COLOR = "#2e9d5b", "#d1453b"
@@ -604,7 +605,23 @@ def render_graham(screen, stocks):
 
 # ---------------------------------------------------------------- trang
 
-stocks, idx, series, screen, fetched = load_all()
+st.title("VN Stock Dashboard")
+overview_tab, trial_tab, explorer_tab, profile_tab, funnel_tab = st.tabs(
+    ["Tổng quan", "Thử chiến lược", "Khám phá & lọc", "Hồ sơ mã", "Phễu Graham"],
+    key="dashboard_tab", on_change="rerun",
+)
+if trial_tab.open:
+    with trial_tab, get_conn().cursor() as cursor:
+        trial_view.render(cursor)
+    st.stop()
+
+try:
+    stocks, idx, series, screen, fetched = load_all()
+except duckdb.CatalogException as exc:
+    if "mart_market_movement" not in str(exc) and "does not exist" not in str(exc):
+        raise
+    st.info("Kho chưa có đủ bảng thị trường. Chạy dbt build hoặc mở tab Thử chiến lược để xem sổ ảo.")
+    st.stop()
 as_of = pd.to_datetime(stocks["price_as_of"]).max()
 ratio_as_of = pd.to_datetime(stocks["ratio_as_of"]).max()
 default_watchlist = load_default_watchlist()
@@ -644,23 +661,15 @@ with st.sidebar:
         load_stock_detail.clear()
         st.rerun()
 
-st.title("VN Stock Dashboard")
-st.caption(
-    "Theo dõi chuyển động thị trường, lọc cổ phiếu, rồi drill-down vào từng mã. "
-    "Dữ liệu cuối phiên; không dùng để dự báo giá 1–4 tuần."
-)
-
-overview_tab, explorer_tab, profile_tab, funnel_tab = st.tabs(
-    ["Tổng quan", "Khám phá & lọc", "Hồ sơ mã", "Phễu Graham"]
-)
-with overview_tab:
-    render_overview(stocks, idx, series, period, watchlist)
-with explorer_tab:
-    render_explorer(stocks, screen, period)
-with profile_tab:
-    render_profile(stocks, selected_symbol)
-with funnel_tab:
-    render_graham(screen, stocks)
+for tab, render, inputs in (
+    (overview_tab, render_overview, (stocks, idx, series, period, watchlist)),
+    (explorer_tab, render_explorer, (stocks, screen, period)),
+    (profile_tab, render_profile, (stocks, selected_symbol)),
+    (funnel_tab, render_graham, (screen, stocks)),
+):
+    if tab.open:
+        with tab:
+            render(*inputs)
 
 with st.expander("Cách đọc và giới hạn dữ liệu"):
     st.markdown(f"""

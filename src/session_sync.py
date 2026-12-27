@@ -74,6 +74,12 @@ def _is_broken(n_missing: int, n_liquid: int) -> bool:
     return n_missing > MAX_MISSING_SHARE * n_liquid
 
 
+def is_broken(con, session: str) -> bool:
+    """Phiên thiếu giá quá ngưỡng, không đủ để đọc thị trường."""
+    liquid, _, n_liquid = _missing(con, session)
+    return _is_broken(len(liquid), n_liquid)
+
+
 def heal_prices(con, closed: date) -> tuple[int, list[str]]:
     """Lấp giá còn thiếu của vài phiên gần nhất. Trả (số dòng ghi, các phiên
     vẫn hỏng). Chỉ thêm dòng (mã, phiên) CHƯA CÓ — không ghi đè dòng bảng giá."""

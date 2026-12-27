@@ -1267,22 +1267,6 @@ def _parse_json_list(v) -> list:
     return out if isinstance(out, list) else []
 
 
-_SCREEN_SQL = """
-SELECT s.*, f.current_ratio, f.earnings_cagr_3y, f.revenue_cagr_3y,
-       f.growth_consistency
-FROM mart_stock_scorecard s
-LEFT JOIN (
-    SELECT f.symbol, f.current_ratio, f.earnings_cagr_3y, f.revenue_cagr_3y,
-           f.growth_consistency
-    FROM fct_financial_quarterly f
-    JOIN (SELECT symbol, max(period_end_date) AS ped
-          FROM fct_financial_quarterly
-          WHERE quarter BETWEEN 1 AND 4 GROUP BY 1) m
-      ON m.symbol = f.symbol AND m.ped = f.period_end_date
-    WHERE f.quarter BETWEEN 1 AND 4
-) f USING (symbol)
-"""
-
 _SCREEN_DATE_COLS = ("price_as_of", "ratio_as_of")
 
 
@@ -1306,7 +1290,7 @@ def screen_graham(con, lens: str = "gia_tri", limit: int = 30) -> dict:
     risk_gate 'cho_bctc_ke_tiep' — KHÔNG định giá được cho tới BCTC kế tiếp.
     """
     cfg = graham_screen.load_config()
-    df = con.execute(_SCREEN_SQL).df()
+    df = con.execute(graham_screen.INPUT_SQL).df()
     res = graham_screen.run(df, lens, cfg)
     bench = db.run_query(
         con,
