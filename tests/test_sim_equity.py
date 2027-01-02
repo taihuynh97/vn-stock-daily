@@ -266,14 +266,16 @@ def test_missing_or_late_event_never_backdated(market):
     assert advance(market, lot, 5).warning and not lot.receivables
 
 
-def test_suspension_expires_and_esop_never_pays(market):
+def test_exchange_transfer_trades_but_no_volume_blocks_and_esop_never_pays(market):
     action(market, 'ISS', title='Phát hành cho CBCNV', amount=None, ratio=1)
-    action(market, 'SUSP', key='stop', ex=None, start=4, end=4)
+    # PVP, KLB, PAN 29/12/2026: nguồn ghi 'Tạm dừng Niêm yết' khi mã chuyển sàn.
+    action(market, 'SUSP', key='move', title='AAA - Hủy đăng ký giao dịch cổ phiếu trên sàn UPCOM', ex=None)
     lot = buy()
-    for n in (0, 4, 5):
-        stock(market, n)
-    advance(market, lot, 0)
-    assert 'Đình chỉ' in advance(market, lot, 4).warning
+    stock(market, 0)
+    stock(market, 4, volume=0)
+    stock(market, 5)
+    assert not advance(market, lot, 0).warning and lot.units == 100
+    assert 'khối lượng' in advance(market, lot, 4).warning
     assert not advance(market, lot, 5).warning
     assert lot.units == 100 and not lot.receivables and not lot.meta.get('stock_rights')
 

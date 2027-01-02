@@ -1,5 +1,5 @@
 # Mỗi sổ là một tài khoản vốn ảo độc lập. Thay luật → tăng version, mở đợt khác.
-version: '2026-12-27.1'
+version: '2027-01-01.1'
 capital_vnd: 100000000
 benchmarks: [CASH, 'ACB:1W', 'ACB:2W', 'ACB:3M', SJC, PNJ_RING, E1VFVN30, VEOF, VFF]
 # Ngày thường nghỉ giao dịch (cuối tuần được loại riêng). Sửa lịch KHÔNG cần tăng version.

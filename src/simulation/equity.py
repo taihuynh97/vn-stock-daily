@@ -147,26 +147,23 @@ def _rights(ctx, lot, quote):
     """Chốt trên lượng nắm giữ trước mở cửa, kể cả cổ phiếu mua chờ về."""
     meta = lot.meta
     acquired = meta.get('acquired_on', date.min.isoformat())
+    # Bỏ SUSP: nguồn dùng chung mã này cho chuyển sàn, không có ngày hiệu lực. Mã bị
+    # đình chỉ thật thì phiên đó không có khối lượng nên vẫn không khớp.
     # ingested_at là TIMESTAMP do now() ép kiểu theo múi giờ phiên warehouse.
     rows = ctx.con.execute('''
         SELECT id, event_code, lower(coalesce(event_title_vi,'')), exright_date,
                payout_date, listing_date, exercise_ratio, value_per_share
         FROM raw_corporate_event
         WHERE symbol=? AND ingested_at<=?::TIMESTAMP AND (public_date IS NULL OR public_date<=?)
-          AND ((event_code='SUSP' AND coalesce(start_date,public_date,?)<=?
-                AND (end_date IS NULL OR end_date>=?))
-            OR (exright_date>? AND exright_date<=? AND coalesce(event_code,'') NOT IN
+          AND ((exright_date>? AND exright_date<=? AND coalesce(event_code,'') NOT IN
                 ('AGME','AGMR','EGME','DDIND','DDINS','DDRP','SUSP'))
             OR (exright_date IS NULL AND event_code IN ('DIV','ISS')
                 AND coalesce(record_date, payout_date, listing_date, issue_date, public_date, ?)>?))
         ORDER BY id
-    ''', [lot.asset, ctx.known, ctx.day, ctx.day, ctx.day, ctx.day, acquired,
-          ctx.day, ctx.day, acquired]).fetchall()
+    ''', [lot.asset, ctx.known, ctx.day, acquired, ctx.day, ctx.day, acquired]).fetchall()
     actions = {}
     cash, ratio = Decimal(0), Decimal(0)
     for key, code, title, ex, payout, listing, shares, amount in rows:
-        if code == 'SUSP':
-            return 'Đình chỉ giao dịch: ' + key
         if not lot.units or key in meta.get('rights_ids', ()):
             continue
         # Cùng phân loại stg_corporate_event: category=DIVIDEND còn gồm ESOP.
